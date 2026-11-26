@@ -3,6 +3,7 @@ import base64
 import configparser
 import json
 import os
+import re
 import sys
 import time
 
@@ -81,6 +82,7 @@ def resolve_settings(cred_path=None, config_path=".actionboard/config.json", arg
     s3_region = (
         getattr(args, "s3_region", None)
         or os.environ.get("S3_REGION")
+        or cfg.get("pod_region")
         or cfg.get("s3_region")
         or creds.get("s3_region")
         or DEFAULT_S3_REGION
@@ -88,6 +90,7 @@ def resolve_settings(cred_path=None, config_path=".actionboard/config.json", arg
     s3_bucket = (
         getattr(args, "s3_bucket", None)
         or os.environ.get("S3_BUCKET_NAME")
+        or cfg.get("pod_bucket")
         or cfg.get("s3_bucket")
         or creds.get("s3_bucket")
         or DEFAULT_S3_BUCKET
@@ -147,10 +150,14 @@ def resolve_aws_credentials(creds):
             "session_token": session_token.strip() if session_token else None,
         }
 
-    aws_cred_path = os.path.expanduser(
-        os.environ.get("AWS_SHARED_CREDENTIALS_FILE", "~/.aws/credentials")
-    )
-    profile = os.environ.get("AWS_PROFILE") or os.environ.get("AWS_DEFAULT_PROFILE") or "default"
+    # Read the shared credentials file only when the user points at it: an unrelated
+    # ~/.aws [default] profile must not move uploads off the edge proxy or the Pod route.
+    shared_file = os.environ.get("AWS_SHARED_CREDENTIALS_FILE")
+    profile = os.environ.get("AWS_PROFILE") or os.environ.get("AWS_DEFAULT_PROFILE")
+    if not (shared_file or profile):
+        return None
+    aws_cred_path = os.path.expanduser(shared_file or "~/.aws/credentials")
+    profile = profile or "default"
     if os.path.exists(aws_cred_path):
         cp = configparser.ConfigParser()
         try:
@@ -242,7 +249,7 @@ def login_with_browser(settings, provider=None, open_browser=True, timeout=300, 
     port, servers = _login_listeners(ports or BROWSER_LOGIN_PORTS)
     if not servers:
         fail("browser login needs a free localhost port (%s). Close the app using it, or run "
-             "`submit_mission.py login --email <email>` to sign in with a password."
+             "`actionboard-cli login --email <email>` to sign in with a password."
              % ", ".join(str(p) for p in (ports or BROWSER_LOGIN_PORTS)))
 
     nonce = secrets.token_urlsafe(24)
@@ -318,7 +325,7 @@ def login_with_browser(settings, provider=None, open_browser=True, timeout=300, 
                 pass
         info("Waiting for sign-in (up to %d seconds)..." % timeout)
         if not done.wait(timeout):
-            fail("browser login timed out after %d seconds. Run `submit_mission.py login` again." % timeout)
+            fail("browser login timed out after %d seconds. Run `actionboard-cli login` again." % timeout)
     finally:
         for server in servers:
             server.shutdown()
@@ -445,12 +452,87 @@ def get_cached_pod_id_token(settings, pod_id):
     return None
 
 
-def ensure_main_token(settings, interactive=True, opener=None):
+_SECRET_LIKE = re.compile(r"eyJ[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]*){1,4}|(?i:bearer)\s+\S+")
+
+
+def signed_in_with_social(creds):
+    """True when the stored session came from Google or LinkedIn sign-in (the id token's `identities`)."""
+    return bool(decode_jwt_payload((creds or {}).get("id_token")).get("identities"))
+
+
+def renew_main_token(settings, opener=None):
+    """Swap the stored refresh token for a new access token.
+
+    Returns `(access_token, None)` on success, or `(None, reason)` with the server's own refusal
+    message, so a failed renewal is reported instead of surfacing as a bare "not logged in".
+    Network and HTTP failures still exit through `fail()` with their own message.
+    """
     from .operations import MUTATION_REFRESH
-    from .common import fail
     from .api import graphql_request
-    from .common import info
     from .common import save_credentials
+    creds = settings["creds"]
+    refresh_token = creds.get("refresh_token")
+    if not refresh_token:
+        return None, "no saved session"
+    email = os.environ.get("ACTIONBOARD_EMAIL") or creds.get("email")
+    jwt_username = decode_jwt_payload(creds.get("id_token")).get("cognito:username")
+    username_candidates = []
+    for candidate in (email, creds.get("user_id"), jwt_username):
+        if candidate and candidate not in username_candidates:
+            username_candidates.append(candidate)
+    if not username_candidates:
+        return None, "the saved session has no username to renew it with"
+
+    reasons = []
+    for username in username_candidates:
+        try:
+            data = graphql_request(
+                settings["endpoint"],
+                settings["api_key"],
+                MUTATION_REFRESH,
+                {"input": {"refreshToken": refresh_token, "username": username}},
+                opener=opener,
+            )
+        except RuntimeError as exc:
+            reasons.append(str(exc))
+            continue
+        res = data.get("auth_refreshToken") or {}
+        tokens = (res.get("data") or {}).get("tokens") or {}
+        if res.get("success") and tokens.get("accessToken"):
+            creds["access_token"] = tokens["accessToken"]
+            if tokens.get("idToken"):
+                creds["id_token"] = tokens["idToken"]
+            if tokens.get("refreshToken"):
+                creds["refresh_token"] = tokens["refreshToken"]
+            creds["expires_at"] = int(time.time()) + int(tokens.get("expiresIn") or 3600)
+            save_credentials(settings["cred_file"], creds)
+            return creds["access_token"], None
+        reasons.append(res.get("message") or "the renewal response had no access token")
+
+    from .common import _TERMINAL_UNSAFE
+    distinct = []
+    for reason in reasons:
+        # Server text is printed by `status` as well as `fail()`, so strip escapes and secrets here.
+        reason = _TERMINAL_UNSAFE.sub(" ", _SECRET_LIKE.sub("[redacted]", reason)).strip()
+        if reason and reason not in distinct:
+            distinct.append(reason)
+    return None, "; ".join(distinct) or "renewal refused"
+
+
+def session_expired_message(creds, reason):
+    """The error shown when a stored session exists but cannot be renewed."""
+    text = "your ActionBoard session has expired and could not be renewed (ActionBoard said: %s)." % reason
+    if signed_in_with_social(creds):
+        text += (
+            " ActionBoard does not currently renew sessions that started with Google or LinkedIn"
+            " sign-in, so they last about an hour."
+        )
+    return text + " Sign in again with `actionboard-cli login`."
+
+
+def ensure_main_token(settings, interactive=True, opener=None):
+    from .common import fail
+    from .common import info
     env_token = os.environ.get("ACTIONBOARD_ACCESS_TOKEN")
     if env_token:
         return env_token
@@ -460,39 +542,13 @@ def ensure_main_token(settings, interactive=True, opener=None):
     if access_token and token_is_valid(access_token):
         return access_token
 
-    refresh_token = creds.get("refresh_token")
+    renewal_error = None
+    if creds.get("refresh_token"):
+        token, renewal_error = renew_main_token(settings, opener=opener)
+        if token:
+            return token
+
     email = os.environ.get("ACTIONBOARD_EMAIL") or creds.get("email")
-    jwt_username = decode_jwt_payload(creds.get("id_token")).get("cognito:username")
-    username_candidates = []
-    for candidate in (email, creds.get("user_id"), jwt_username):
-        if candidate and candidate not in username_candidates:
-            username_candidates.append(candidate)
-
-    if refresh_token and username_candidates:
-        for username in username_candidates:
-            try:
-                data = graphql_request(
-                    settings["endpoint"],
-                    settings["api_key"],
-                    MUTATION_REFRESH,
-                    {"input": {"refreshToken": refresh_token, "username": username}},
-                    opener=opener,
-                )
-                res = data.get("auth_refreshToken") or {}
-                if res.get("success"):
-                    tokens = (res.get("data") or {}).get("tokens") or {}
-                    if tokens.get("accessToken"):
-                        creds["access_token"] = tokens["accessToken"]
-                        if tokens.get("idToken"):
-                            creds["id_token"] = tokens["idToken"]
-                        if tokens.get("refreshToken"):
-                            creds["refresh_token"] = tokens["refreshToken"]
-                        creds["expires_at"] = int(time.time()) + int(tokens.get("expiresIn") or 3600)
-                        save_credentials(settings["cred_file"], creds)
-                        return creds["access_token"]
-            except Exception:
-                pass
-
     env_password = os.environ.get("ACTIONBOARD_PASSWORD")
     if email and env_password:
         updated = login_with_credentials(settings, email, env_password, opener=opener)
@@ -503,8 +559,10 @@ def ensure_main_token(settings, interactive=True, opener=None):
         updated = login_with_browser(settings, opener=opener)
         return updated["access_token"]
 
+    if renewal_error:
+        fail(session_expired_message(creds, renewal_error))
     fail(
-        "not logged in to ActionBoard. Run `python submit_mission.py login` (opens your browser) "
+        "not logged in to ActionBoard. Run `actionboard-cli login` (opens your browser) "
         "or set ACTIONBOARD_EMAIL and ACTIONBOARD_PASSWORD."
     )
 
@@ -598,3 +656,41 @@ def ensure_pod_id_token(settings, main_token, pod_id, pod_hostname=None, opener=
     return pod_id_token
 
 
+class SignupRegionPending(Exception):
+    """Raised when a region's sign-up works but its accounts cannot sign in to the plugin yet."""
+
+    def __init__(self, region, label, signup_url):
+        super().__init__("%s sign-up is not available for the plugin yet" % label)
+        self.region = region
+        self.label = label
+        self.signup_url = signup_url
+
+
+def _signup_region(region):
+    """Normalise a region code and return (code, config); ValueError lists the valid codes."""
+    from .common import SIGNUP_REGIONS
+    code = region.strip().lower() if isinstance(region, str) else ""
+    if code not in SIGNUP_REGIONS:
+        raise ValueError("unknown region %r; choose one of: %s" % (region, ", ".join(SIGNUP_REGIONS)))
+    return code, SIGNUP_REGIONS[code]
+
+
+def signup_url(region):
+    """Return the sign-up page URL for a region code, built only from SIGNUP_REGIONS."""
+    _, entry = _signup_region(region)
+    return entry["site"] + entry["signup_path"]
+
+
+def open_signup_page(region, browser_open=None):
+    """Open a region's sign-up page; raise SignupRegionPending without opening if plugin login is unavailable."""
+    import webbrowser
+    code, entry = _signup_region(region)
+    url = signup_url(code)
+    if not entry["plugin_login"]:
+        raise SignupRegionPending(code, entry["label"], url)
+    opener = browser_open or webbrowser.open
+    try:
+        opened = bool(opener(url))
+    except (webbrowser.Error, OSError):
+        opened = False
+    return {"region": code, "label": entry["label"], "signup_url": url, "opened": opened}

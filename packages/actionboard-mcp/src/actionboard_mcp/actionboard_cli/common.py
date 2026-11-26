@@ -1,6 +1,7 @@
 """ActionBoard CLI: common."""
 import json
 import os
+import re
 import stat
 import sys
 import tempfile
@@ -34,6 +35,17 @@ DEFAULT_OAUTH_CALLBACK_URL = "https://zpcrz6q2a3o6uv6oac4b76lzvi0yumdl.lambda-ur
 DEFAULT_CLI_LOGIN_URL = "https://mission-command-center-login.vercel.app"
 
 
+# Regional ActionBoard sites that host account sign-up. `plugin_login` is True once accounts created on that
+# site can sign in to the plugin (they share its Cognito pool); the sign-up URL is always site + signup_path.
+SIGNUP_REGIONS = {
+    "bd": {"label": "Bangladesh", "site": "https://actionboard.com.bd", "signup_path": "/auth/signup", "plugin_login": True},
+    "us": {"label": "United States", "site": "https://actionboard.ai", "signup_path": "/auth/signup", "plugin_login": False},
+}
+
+
+SIGNUP_REGION_CHOICES = tuple(SIGNUP_REGIONS)
+
+
 # The callback Lambda only redirects to allow-listed origins; these two localhost ports are on it.
 BROWSER_LOGIN_PORTS = (3000, 3001)
 
@@ -50,8 +62,15 @@ MISSION_FILES = [
 ]
 
 
+_TERMINAL_UNSAFE = re.compile(
+    "[\x00-\x1f\x7f\x80-\x9f\u200e\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029]"
+)
+
+
 def fail(message, code=2):
-    sys.stderr.write("submit_mission: %s\n" % " ".join(str(message).split()))
+    # Server-supplied text may carry terminal escapes or bidi controls; blank them out.
+    text = _TERMINAL_UNSAFE.sub(" ", str(message))
+    sys.stderr.write("actionboard-cli: %s\n" % " ".join(text.split()))
     sys.exit(code)
 
 
@@ -60,7 +79,7 @@ def info(message):
 
 
 def warn(message):
-    sys.stderr.write("submit_mission: WARNING: %s\n" % message)
+    sys.stderr.write("actionboard-cli: WARNING: %s\n" % message)
 
 
 def default_credentials_path():

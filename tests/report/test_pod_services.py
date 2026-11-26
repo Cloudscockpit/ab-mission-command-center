@@ -14,12 +14,12 @@ import unittest
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-SCRIPTS_DIR = os.path.join(ROOT, "src", "skills", "mission-report", "scripts")
-sys.path.insert(0, SCRIPTS_DIR)
+CLI_DIR = os.path.join(ROOT, "packages", "actionboard-mcp", "src", "actionboard_mcp", "actionboard_cli")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 os.environ["ACTIONBOARD_KEYCHAIN"] = "off"
 
-import submit_mission  # noqa: E402
-from actionboard_cli import operations, pod_commands, pod_services  # noqa: E402
+from ab_cli import submit_mission  # noqa: E402
+from actionboard_mcp.actionboard_cli import operations, pod_commands, pod_services  # noqa: E402
 
 BOARD = "board-1"
 POD = {"podId": "pod-1", "podName": "Pod One", "slug": "pod-one"}
@@ -136,7 +136,7 @@ class PodCliCase(unittest.TestCase):
         with open(self.cfg, "w") as fh:
             json.dump({"board_id": BOARD}, fh)
         self.transport = Transport(default_responders())
-        patcher = mock.patch("actionboard_cli.commands._resolve_pod_token_and_profile",
+        patcher = mock.patch("actionboard_mcp.actionboard_cli.commands._resolve_pod_token_and_profile",
                              return_value=(POD, POD_TOKEN, None))
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -416,7 +416,7 @@ class DownloadSafetyTests(PodCliCase):
         super().setUp()
         self.out = os.path.join(self.tmp, "out")
         os.makedirs(self.out)
-        p = mock.patch("actionboard_cli.api.download_bytes_via_edge", return_value=b"hello")
+        p = mock.patch("actionboard_mcp.actionboard_cli.api.download_bytes_via_edge", return_value=b"hello")
         self.dl = p.start()
         self.addCleanup(p.stop)
 
@@ -586,7 +586,7 @@ class OutputHygieneTests(PodCliCase):
         self.transport.responders["actiongoals_getActionGoal"] = lambda v: envelope(None, success=False, message=nasty)
         rc, out, err = self.run_cli("goal", "get", "g-1", "--no-input")
         self.assertNotEqual(rc, 0)
-        self.assertTrue(err.startswith("submit_mission: "))
+        self.assertTrue(err.startswith("actionboard-cli: "))
         for ch in ("\x1b", "\x07", "\x7f", "\x9b", "\u202e", "\u2028", "\u200f", "\u2066"):
             self.assertNotIn(ch, err)
         self.assertIn("bad", err)
@@ -635,8 +635,8 @@ class UploadBase(PodCliCase):
             self.presign_calls.append((bucket, key, method, region))
             return "https://%s.s3.%s.amazonaws.com/%s?X-Amz-Signature=SIGSECRET" % (bucket, region, key), region
 
-        for target, val in (("actionboard_cli.api.edge_presign", fake_presign),
-                            ("actionboard_cli.auth.ensure_main_token", lambda *a, **k: MAIN_TOKEN)):
+        for target, val in (("actionboard_mcp.actionboard_cli.api.edge_presign", fake_presign),
+                            ("actionboard_mcp.actionboard_cli.auth.ensure_main_token", lambda *a, **k: MAIN_TOKEN)):
             p = mock.patch(target, side_effect=val)
             p.start()
             self.addCleanup(p.stop)
@@ -728,7 +728,7 @@ class BucketValidationTests(UploadBase):
         os.makedirs(out)
         rec = dict(FILE, s3Object={"bucket": "evil.com/#", "key": "k", "region": "us-east-1"})
         self.transport.responders["filemanager_getFile"] = lambda v: envelope(rec)
-        with mock.patch("actionboard_cli.api.download_bytes_via_edge", side_effect=RuntimeError("S3 GET HTTP 403")) as dl:
+        with mock.patch("actionboard_mcp.actionboard_cli.api.download_bytes_via_edge", side_effect=RuntimeError("S3 GET HTTP 403")) as dl:
             rc, _o, _e = self.run_cli("files", "download", "f-1", "--out", out, "--no-input")
         self.assertNotEqual(rc, 0)
         self.assertEqual(self.heads(), [])
@@ -774,7 +774,7 @@ class RegistrationAndSchemaTests(unittest.TestCase):
 
     def test_modules_parse_with_python39_grammar(self):
         for name in ("pod_services.py", "pod_commands.py"):
-            path = os.path.join(SCRIPTS_DIR, "actionboard_cli", name)
+            path = os.path.join(CLI_DIR, name)
             with open(path, encoding="utf-8") as fh:
                 ast.parse(fh.read(), filename=path, feature_version=(3, 9))
 

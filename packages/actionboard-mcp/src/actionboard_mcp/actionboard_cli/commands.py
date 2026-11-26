@@ -52,6 +52,7 @@ def select_pod_and_board(settings, main_token=None, pod_arg=None, board_arg=None
             "podName": cfg.get("pod_name") if cfg.get("pod_id") == target_pod_id else "",
             "hostname": cfg.get("pod_hostname") if cfg.get("pod_id") == target_pod_id else "",
             "bucketName": cfg.get("pod_bucket") if cfg.get("pod_id") == target_pod_id else "",
+            "region": cfg.get("pod_region") if cfg.get("pod_id") == target_pod_id else "",
         }
         pod_id = target_pod_id
         pod_hostname = selected_pod.get("hostname")
@@ -87,7 +88,7 @@ def select_pod_and_board(settings, main_token=None, pod_arg=None, board_arg=None
                     ),
                 )
             else:
-                fail("no pod selected. Pass --pod <podId> or run `python submit_mission.py select` interactively.")
+                fail("no pod selected. Pass --pod <podId> or run `actionboard-cli select` interactively.")
 
         pod_id = selected_pod["podId"]
         pod_hostname = selected_pod.get("hostname")
@@ -122,7 +123,7 @@ def select_pod_and_board(settings, main_token=None, pod_arg=None, board_arg=None
                 ),
             )
         else:
-            fail("no board selected. Pass --board <boardId> or run `python submit_mission.py select` interactively.")
+            fail("no board selected. Pass --board <boardId> or run `actionboard-cli select` interactively.")
 
     cfg["pod_id"] = pod_id
     if selected_pod.get("podName"):
@@ -131,6 +132,8 @@ def select_pod_and_board(settings, main_token=None, pod_arg=None, board_arg=None
         cfg["pod_hostname"] = pod_hostname
     if selected_pod.get("bucketName"):
         cfg["pod_bucket"] = selected_pod["bucketName"]
+    if selected_pod.get("region"):
+        cfg["pod_region"] = selected_pod["region"]
     cfg["board_id"] = selected_board["boardId"]
     cfg["board_name"] = selected_board.get("name") or ""
     save_config_json(settings["config_file"], cfg)
@@ -138,90 +141,132 @@ def select_pod_and_board(settings, main_token=None, pod_arg=None, board_arg=None
     return selected_pod, selected_board, pod_id_token
 
 
-def fallback_upload_via_filemanager(settings, pod_id_token, board_id, mission_id, mission_title, uploaded_reports, opener=None):
-    """If assistprofile_submitReports fails because a legacy mission has no missionFolderId,
-    create/find the Mission folder in FileManager and register each file via filemanager_createFile.
+def ensure_board_folder_hierarchy(settings, pod_id_token, board_id, mission_id, mission_title, subfolder_paths=None, opener=None):
+    """Ensure Missions/<short-mission-name>/<subfolders...> exists in Board File Manager.
+
+    Returns a dict with missions_folder_id, mission_folder_id, mission_folder_name, and
+    folder_map mapping each subfolder tuple (e.g. (), ('case-files',), ('phase-1', 'case-files'))
+    to its FileManager folder ID.
     """
-    from .operations import MUTATION_CREATE_FILE
     from .operations import MUTATION_CREATE_FOLDER
-    from .operations import QUERY_FOLDERS_BY_BOARD
+    from .documents import short_mission_folder_name
     from .common import fail
+    from .api import fetch_board_folders
     from .api import graphql_request
-    folder_data = graphql_request(
-        settings["endpoint"],
-        settings["api_key"],
-        QUERY_FOLDERS_BY_BOARD,
-        {"boardId": board_id, "first": 100},
-        bearer_token=pod_id_token,
-        opener=opener,
-    )
-    folder_conn = ((folder_data.get("filemanager_foldersByBoardIdIndex") or {}).get("data") or {})
-    folders = folder_conn.get("items") or []
 
-    short_id = mission_id[:8]
-    expected_root_prefix = "Mission: %s" % mission_title
-    root_folder_id = None
-    reports_folder_id = None
+    # Every page: a lookup that stops at the first 100 folders misses an existing `Missions`
+    # folder on a busy board and creates a duplicate.
+    try:
+        folders = fetch_board_folders(settings, pod_id_token, board_id, opener=opener)
+    except RuntimeError as exc:
+        fail("could not list the board's folders: %s" % exc)
 
+    folder_index = {}
     for f in folders:
-        fname = f.get("folderName") or ""
-        if fname.startswith(expected_root_prefix) or (short_id in fname and fname.startswith("Mission:")):
-            root_folder_id = f.get("id")
-            break
+        fid = f.get("id")
+        fname = (f.get("folderName") or "").strip()
+        if not fid or not fname:
+            continue
+        parent_id = f.get("parentFolderId") or None
+        folder_index.setdefault((parent_id, fname.lower()), fid)
 
-    if root_folder_id:
-        for f in folders:
-            if f.get("parentFolderId") == root_folder_id and f.get("folderName") == "Reports":
-                reports_folder_id = f.get("id")
-                break
-
-    if not root_folder_id:
-        res_root = graphql_request(
+    def get_or_create_folder(parent_id, folder_name, tags, meta):
+        key = (parent_id or None, folder_name.strip().lower())
+        existing_id = folder_index.get(key)
+        if existing_id:
+            return existing_id
+        folder_input = {
+            "boardId": board_id,
+            "folderName": folder_name,
+            "tags": tags,
+            "meta": json.dumps(meta),
+            "createdBy": "system",
+        }
+        if parent_id:
+            folder_input["parentFolderId"] = parent_id
+        res = graphql_request(
             settings["endpoint"],
             settings["api_key"],
             MUTATION_CREATE_FOLDER,
-            {
-                "input": {
-                    "boardId": board_id,
-                    "folderName": "Mission: %s (%s)" % (mission_title, short_id),
-                    "tags": ["mission", mission_id],
-                    "meta": json.dumps({"missionId": mission_id, "type": "mission_root"}),
-                    "createdBy": "system",
-                }
-            },
+            {"input": folder_input},
             bearer_token=pod_id_token,
             opener=opener,
         )
-        root_folder = ((res_root.get("filemanager_createFolder") or {}).get("data") or {})
-        root_folder_id = root_folder.get("id")
+        created = ((res.get("filemanager_createFolder") or {}).get("data") or {})
+        new_id = created.get("id")
+        if not new_id:
+            fail("could not create folder %r on board %s" % (folder_name, board_id))
+        folder_index[key] = new_id
+        return new_id
 
-    if root_folder_id and not reports_folder_id:
-        res_rep = graphql_request(
-            settings["endpoint"],
-            settings["api_key"],
-            MUTATION_CREATE_FOLDER,
-            {
-                "input": {
-                    "boardId": board_id,
-                    "folderName": "Reports",
-                    "parentFolderId": root_folder_id,
-                    "tags": ["mission", "reports", mission_id],
-                    "meta": json.dumps({"missionId": mission_id, "type": "mission_reports"}),
-                    "createdBy": "system",
-                }
-            },
-            bearer_token=pod_id_token,
+    missions_root_id = get_or_create_folder(
+        None,
+        "Missions",
+        ["missions"],
+        {"type": "missions_root"},
+    )
+
+    mission_folder_name = short_mission_folder_name(mission_title, fallback_id=mission_id)
+    mission_folder_id = get_or_create_folder(
+        missions_root_id,
+        mission_folder_name,
+        ["mission", mission_id],
+        {"missionId": mission_id, "type": "mission_root"},
+    )
+
+    folder_map = {(): mission_folder_id}
+    for raw_path in (subfolder_paths or []):
+        parts = tuple(p for p in raw_path if p)
+        if not parts or parts in folder_map:
+            continue
+        current_parent = mission_folder_id
+        built = []
+        for seg in parts:
+            built.append(seg)
+            built_key = tuple(built)
+            if built_key in folder_map:
+                current_parent = folder_map[built_key]
+                continue
+            current_parent = get_or_create_folder(
+                current_parent,
+                seg,
+                ["mission", mission_id, seg.lower()],
+                {"missionId": mission_id, "type": "mission_subfolder", "path": "/".join(built)},
+            )
+            folder_map[built_key] = current_parent
+
+    return {
+        "missions_folder_id": missions_root_id,
+        "mission_folder_id": mission_folder_id,
+        "mission_folder_name": mission_folder_name,
+        "folder_map": folder_map,
+    }
+
+
+def register_mission_files_in_filemanager(
+    settings, pod_id_token, board_id, mission_id, mission_title, uploaded_reports, folder_info=None, opener=None
+):
+    """Register mission files under Missions/<short-mission-name>/<subfolders...> via FileManager."""
+    from .operations import MUTATION_CREATE_FILE
+    from .api import graphql_request
+
+    if folder_info is None:
+        subfolder_paths = [tuple(rep.get("subfolders") or ()) for rep in uploaded_reports]
+        folder_info = ensure_board_folder_hierarchy(
+            settings,
+            pod_id_token,
+            board_id,
+            mission_id,
+            mission_title,
+            subfolder_paths=subfolder_paths,
             opener=opener,
         )
-        rep_folder = ((res_rep.get("filemanager_createFolder") or {}).get("data") or {})
-        reports_folder_id = rep_folder.get("id")
 
-    target_folder_id = reports_folder_id or root_folder_id
-    if not target_folder_id:
-        fail("could not create or locate mission folder on board %s" % board_id)
-
+    folder_map = folder_info["folder_map"]
     created = []
     for rep in uploaded_reports:
+        sub_key = tuple(rep.get("subfolders") or ())
+        target_folder_id = folder_map.get(sub_key) or folder_info["mission_folder_id"]
         f_res = graphql_request(
             settings["endpoint"],
             settings["api_key"],
@@ -237,7 +282,10 @@ def fallback_upload_via_filemanager(settings, pod_id_token, board_id, mission_id
                     "s3Object": rep["s3Object"],
                     "tags": rep.get("tags"),
                     "note": rep.get("note"),
-                    "fileMetaData": json.dumps({"missionId": mission_id}),
+                    "fileMetaData": json.dumps({
+                        "missionId": mission_id,
+                        "relPath": rep.get("relPath") or rep["fileName"],
+                    }),
                 }
             },
             bearer_token=pod_id_token,
@@ -246,6 +294,14 @@ def fallback_upload_via_filemanager(settings, pod_id_token, board_id, mission_id
         f_env = f_res.get("filemanager_createFile") or {}
         if f_env.get("success") and f_env.get("data"):
             created.append(f_env["data"])
+    return created, folder_info
+
+
+def fallback_upload_via_filemanager(settings, pod_id_token, board_id, mission_id, mission_title, uploaded_reports, opener=None):
+    """Register mission files in Board File Manager under Missions/<short-mission-name>/..."""
+    created, _folder_info = register_mission_files_in_filemanager(
+        settings, pod_id_token, board_id, mission_id, mission_title, uploaded_reports, opener=opener
+    )
     return created
 
 
@@ -334,10 +390,20 @@ def cmd_configure(args):
     return 0
 
 
+def _browser_login(settings, provider, open_browser, timeout, opener=None):
+    from .common import info
+    from .auth import login_with_browser
+    from . import keychain
+    creds = login_with_browser(settings, provider=provider, open_browser=open_browser, timeout=timeout, opener=opener)
+    info("Logged in as %s (profileId: %s). Tokens stored in the %s."
+         % (creds.get("email") or "your account", creds.get("profile_id") or "resolved on pod exchange",
+            keychain.describe(load_backend(settings["cred_file"]))))
+    return creds
+
+
 def cmd_login(args, opener=None):
     from .common import fail
     from .common import info
-    from .auth import login_with_browser
     from .auth import login_with_credentials
     from .auth import resolve_settings
     from . import keychain
@@ -347,16 +413,7 @@ def cmd_login(args, opener=None):
     # Browser sign-in is the default: the password never passes through the CLI or an agent's chat.
     # A password is used only when one is supplied, or when --email is typed in a terminal.
     if not password and (args.browser or args.provider or not args.email or not sys.stdin.isatty()):
-        creds = login_with_browser(
-            settings,
-            provider=args.provider,
-            open_browser=not args.no_browser,
-            timeout=args.timeout,
-            opener=opener,
-        )
-        info("Logged in as %s (profileId: %s). Tokens stored in the %s."
-             % (creds.get("email") or "your account", creds.get("profile_id") or "resolved on pod exchange",
-                keychain.describe(load_backend(settings["cred_file"]))))
+        _browser_login(settings, args.provider, not args.no_browser, args.timeout, opener=opener)
         return 0
 
     email = args.email or os.environ.get("ACTIONBOARD_EMAIL") or settings["creds"].get("email")
@@ -379,6 +436,101 @@ def cmd_login(args, opener=None):
         % (creds.get("email"), creds.get("profile_id") or "resolved on pod exchange",
            keychain.describe(load_backend(settings["cred_file"])))
     )
+    return 0
+
+
+def cmd_signup(args, opener=None, browser_open=None):
+    """Open the regional sign-up page; in a terminal, wait for the email to be verified, then sign in."""
+    from .common import SIGNUP_REGION_CHOICES
+    from .common import SIGNUP_REGIONS
+    from .auth import SignupRegionPending
+    from .auth import ensure_main_token
+    from .common import fail
+    from .auth import fetch_my_pods
+    from .common import info
+    from .auth import open_signup_page
+    from .auth import resolve_settings
+    from .auth import token_is_valid
+    as_json = getattr(args, "json", False)
+    interactive = not getattr(args, "no_input", False) and sys.stdin.isatty()
+    region = (args.region or "").strip().lower()
+    if not region:
+        if not interactive:
+            fail("--region is required with --no-input or without a terminal; choose one of: %s"
+                 % ", ".join(SIGNUP_REGION_CHOICES))
+        info("Select your ActionBoard region:")
+        try:
+            region = prompt_choice(
+                "Region number: ",
+                list(SIGNUP_REGION_CHOICES),
+                lambda code: "%s: %s (%s)%s" % (
+                    code,
+                    SIGNUP_REGIONS[code]["label"],
+                    SIGNUP_REGIONS[code]["site"].split("://", 1)[-1],
+                    "" if SIGNUP_REGIONS[code]["plugin_login"] else ", plugin sign-in not available yet",
+                ),
+            )
+        except KeyboardInterrupt:
+            info("\nStopped. Run `actionboard-cli signup` again when you are ready.")
+            return 1
+    if region not in SIGNUP_REGION_CHOICES:
+        fail("unknown region %r; choose one of: %s" % (args.region, ", ".join(SIGNUP_REGION_CHOICES)))
+
+    try:
+        opened = open_signup_page(region, browser_open=browser_open)
+    except SignupRegionPending as pending:
+        if as_json:
+            info(json.dumps({
+                "success": False,
+                "status": "region_pending",
+                "region": pending.region,
+                "label": pending.label,
+                "signup_url": pending.signup_url,
+            }, indent=2))
+            sys.exit(2)
+        fail("sign-up for %s is at %s. Plugin sign-in for those accounts is not available yet; choose bd to use the plugin now."
+             % (pending.label, pending.signup_url))
+
+    if as_json:
+        info(json.dumps({
+            "success": True,
+            "region": opened["region"],
+            "label": opened["label"],
+            "signup_url": opened["signup_url"],
+            "opened": opened["opened"],
+            "next_step": "login",
+        }, indent=2))
+        return 0
+
+    info("Create your ActionBoard account (%s) in the browser tab that just opened." % opened["label"])
+    if not opened["opened"]:
+        info("No tab opened. Open this link: %s" % opened["signup_url"])
+    info("Enter your password and the email verification code only in the browser, never in a chat.")
+    if not interactive:
+        info("Once your email is verified, run `actionboard-cli login`.")
+        return 0
+
+    try:
+        input("Press Enter once your email is verified to sign in; Ctrl+C to stop. ")
+    except (EOFError, KeyboardInterrupt):
+        info("\nStopped. Run `actionboard-cli login` once your email is verified.")
+        return 1
+    settings = resolve_settings(args.credentials_file, args.config, args)
+    creds = settings["creds"]
+    if (creds.get("access_token") and token_is_valid(creds.get("access_token"))) or creds.get("refresh_token"):
+        try:
+            answer = input("Signed in as %s. Signing in with the new account replaces that session. Continue? [y/N] "
+                           % (creds.get("email") or "an existing account")).strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            info("\nStopped. Your existing session was not changed.")
+            return 1
+        if answer not in ("y", "yes"):
+            info("Stopped. Your existing session was not changed.")
+            return 0
+    _browser_login(settings, None, True, 300, opener=opener)
+    main_token = ensure_main_token(settings, interactive=False, opener=opener)
+    if not fetch_my_pods(settings, main_token, opener=opener):
+        info("This account has no Pod yet, so missions cannot be submitted until it joins or creates one.")
     return 0
 
 
@@ -409,9 +561,17 @@ def cmd_logout(args):
     return 0
 
 
-def cmd_status(args):
+def _seconds_left(token):
+    from .auth import decode_jwt_payload
+    exp = decode_jwt_payload(token).get("exp")
+    return max(0, int(exp - time.time())) if isinstance(exp, (int, float)) else None
+
+
+def cmd_status(args, opener=None):
     from .operations import SYNC_MODES
     from .auth import get_cached_pod_id_token
+    from .auth import renew_main_token
+    from .auth import signed_in_with_social
     from .common import info
     from .auth import resolve_aws_credentials
     from .auth import resolve_settings
@@ -421,10 +581,32 @@ def cmd_status(args):
     creds = settings["creds"]
     cfg = settings["cfg"]
     aws_creds = resolve_aws_credentials(creds)
-    has_main_token = bool(creds.get("access_token") and token_is_valid(creds.get("access_token")))
-    has_pod_token = bool(get_cached_pod_id_token(settings, cfg.get("pod_id")))
+    env_token = bool(os.environ.get("ACTIONBOARD_ACCESS_TOKEN"))
+    has_main_token = env_token or bool(creds.get("access_token") and token_is_valid(creds.get("access_token")))
+    pod_token = get_cached_pod_id_token(settings, cfg.get("pod_id"))
     has_refresh = bool(creds.get("refresh_token"))
-    has_token = has_main_token or has_pod_token or has_refresh
+    stored = bool(creds.get("access_token") or has_refresh)
+
+    # A stored refresh token is not proof of a session: the server can refuse it. Try it once.
+    renewal_error = None
+    if not has_main_token and has_refresh:
+        try:
+            token, renewal_error = renew_main_token(settings, opener=opener)
+        except SystemExit:
+            token, renewal_error = None, "could not reach ActionBoard"
+        has_main_token = bool(token)
+
+    if has_main_token:
+        session = "active"
+    elif pod_token and not settings["edge_proxy"]:
+        # Direct mode only: there Board commands run on the Pod token alone. Through the edge proxy
+        # every call also carries the main token (X-Edge-Auth), so a Pod token by itself is not a session.
+        session = "pod-only"
+    elif stored:
+        session = "expired"
+    else:
+        session = "none"
+    has_token = session in ("active", "pod-only")
 
     status_obj = {
         "credentials_file": settings["cred_file"],
@@ -434,7 +616,12 @@ def cmd_status(args):
         "edge_proxy_url": settings["edge_proxy"],
         "appsync_endpoint": settings["endpoint"] or "",
         "logged_in": has_token,
-        "token_storage": keychain.describe(load_backend(settings["cred_file"])) if has_token else "none",
+        "session": session,
+        "access_token_expires_in": None if env_token else _seconds_left(creds.get("access_token")),
+        "pod_token_expires_in": _seconds_left(pod_token) if pod_token else None,
+        "renewal_error": renewal_error or "",
+        "signed_in_with": ("google_or_linkedin" if signed_in_with_social(creds) else "email") if stored else "",
+        "token_storage": keychain.describe(load_backend(settings["cred_file"])) if stored else "none",
         "has_refresh_token": has_refresh,
         "email": creds.get("email") or "",
         "profile_id": creds.get("profile_id") or "",
@@ -462,6 +649,13 @@ def cmd_status(args):
         "yes" if has_token else "no",
         (" (%s, profileId=%s)" % (status_obj["email"], status_obj["profile_id"] or "n/a")) if status_obj["email"] else "",
     ))
+    left = status_obj["access_token_expires_in"]
+    info("  Session          : %s%s" % (
+        session,
+        (" (about %d min left)" % (left // 60)) if session == "active" and left else "",
+    ))
+    if renewal_error:
+        info("  Renewal          : failed (%s). Run `actionboard-cli login`." % renewal_error)
     info("  Token storage    : %s" % status_obj["token_storage"])
     info("  S3 target        : s3://%s/%s (%s) — AWS creds: %s" % (
         status_obj["s3_bucket"],
@@ -496,12 +690,13 @@ def cmd_pods(args, opener=None):
     if not pods:
         info("No pods found for this account.")
         return 0
-    info("%-38s  %-24s  %-10s  %s" % ("POD ID", "NAME", "ROLE", "HOSTNAME"))
+    info("%-38s  %-24s  %-10s  %-16s  %s" % ("POD ID", "NAME", "ROLE", "REGION", "HOSTNAME"))
     for p in pods:
-        info("%-38s  %-24s  %-10s  %s" % (
+        info("%-38s  %-24s  %-10s  %-16s  %s" % (
             p.get("podId") or "",
             (p.get("podName") or p.get("slug") or "")[:24],
             p.get("memberRole") or "",
+            p.get("region") or "",
             p.get("hostname") or "",
         ))
     return 0
@@ -527,7 +722,7 @@ def cmd_boards(args, opener=None):
             if len(pods) == 1:
                 pod_id = pods[0]["podId"]
             else:
-                fail("pass --pod <podId> or run `python submit_mission.py select` first")
+                fail("pass --pod <podId> or run `actionboard-cli select` first")
         pod_id_token = ensure_pod_id_token(settings, main_token, pod_id, opener=opener)
     boards = fetch_my_boards(settings, pod_id_token, pod_id=pod_id, search_term=args.search, opener=opener)
     if getattr(args, "json", False):
@@ -562,7 +757,7 @@ def cmd_missions(args, opener=None):
     pod_id = args.pod or settings["cfg"].get("pod_id")
     board_id = args.board or settings["cfg"].get("board_id")
     if not pod_id or not board_id:
-        fail("pass --pod <podId> and --board <boardId>, or run `python submit_mission.py select` first")
+        fail("pass --pod <podId> and --board <boardId>, or run `actionboard-cli select` first")
     pod_id_token = get_cached_pod_id_token(settings, pod_id)
     if not pod_id_token:
         main_token = ensure_main_token(settings, interactive=interactive, opener=opener)
@@ -619,6 +814,7 @@ def _resolve_pod_token_and_profile(settings, main_token=None, pod_arg=None, inte
             "podName": cfg.get("pod_name") if cfg.get("pod_id") == target_pod_id else "",
             "hostname": cfg.get("pod_hostname") if cfg.get("pod_id") == target_pod_id else "",
             "bucketName": cfg.get("pod_bucket") if cfg.get("pod_id") == target_pod_id else "",
+            "region": cfg.get("pod_region") if cfg.get("pod_id") == target_pod_id else "",
         }
         pod_id_token = cached_pod_token
     else:
@@ -914,16 +1110,19 @@ def cmd_fetch(args, opener=None):
                 s3_obj = fitem.get("s3Object") or {}
                 if (aws_creds or settings.get("edge_proxy")) and s3_obj.get("bucket") and s3_obj.get("key"):
                     try:
+                        dl_region = s3_obj.get("region") or pod.get("region") or settings["s3_region"]
                         if aws_creds:
                             raw_bytes = download_bytes_from_s3(
                                 s3_obj["bucket"],
-                                s3_obj.get("region") or settings["s3_region"],
+                                dl_region,
                                 s3_obj["key"],
                                 aws_creds,
                                 opener=opener,
                             )
                         else:
-                            raw_bytes = download_bytes_via_edge(settings, s3_obj["bucket"], s3_obj["key"], opener=opener)
+                            raw_bytes = download_bytes_via_edge(
+                                settings, s3_obj["bucket"], s3_obj["key"], opener=opener, region=dl_region
+                            )
                         downloaded_files[clean_name] = raw_bytes
                     except Exception as exc:
                         warn("could not download %s from S3: %s" % (clean_name, exc))
@@ -956,6 +1155,10 @@ def cmd_fetch(args, opener=None):
     # Save Pod, Board, and Mission linkage to .actionboard/config.json
     cfg["pod_id"] = pod_id
     cfg["pod_name"] = pod.get("podName") or ""
+    if pod.get("bucketName"):
+        cfg["pod_bucket"] = pod["bucketName"]
+    if pod.get("region"):
+        cfg["pod_region"] = pod["region"]
     cfg["board_id"] = board_id
     missions_map = cfg.get("missions") if isinstance(cfg.get("missions"), dict) else {}
     missions_map[slug] = {
@@ -994,7 +1197,7 @@ def cmd_fetch(args, opener=None):
         info("  Plan ID      : %s" % (fetch_summary["plan_id"] or "synthesized from mission metadata"))
         info("  Local Folder : %s" % fetch_summary["mission_dir"])
         info("  Files Ready  : %s" % ", ".join(written_files))
-        info("\nNext step: review %s/mission-brief.md and %s/mission-plan.md, start your work, and run `submit_mission.py submit --mission-dir %s` when complete." % (out_dir, out_dir, out_dir))
+        info("\nNext step: review %s/mission-brief.md and %s/mission-plan.md, start your work, and run `actionboard-cli submit --mission-dir %s` when complete." % (out_dir, out_dir, out_dir))
     return 0
 
 
@@ -1070,8 +1273,8 @@ def list_mission_files(settings, pod_id_token, board_id, mission_id, opener=None
     return files
 
 
-def is_cli_file(existing, local_file, mission_id):
-    """True only for a file this CLI registered for the same local file name.
+def is_cli_file(existing, local_file, mission_id, target_folder_id=None):
+    """True only for a file this CLI registered for the same local file name (and folder, if known).
 
     Files people uploaded through the web or mobile app never carry the CLI tag or the CLI's exact
     note and tag list, so they are never replaced. The second check covers uploads made before the tag existed.
@@ -1079,18 +1282,24 @@ def is_cli_file(existing, local_file, mission_id):
     from .operations import CLI_FILE_TAG
     if existing.get("fileName") != local_file["fileName"]:
         return False
+    if target_folder_id and existing.get("folderId") and existing.get("folderId") != target_folder_id:
+        return False
     tags = existing.get("tags") or []
     if CLI_FILE_TAG in tags:
         return True
     return tags == local_file["tags"] + [mission_id] and existing.get("note") == local_file["note"]
 
 
-def plan_file_sync(files_to_upload, existing_files, mission_id, hashes, replace=True):
+def plan_file_sync(files_to_upload, existing_files, mission_id, hashes, replace=True, folder_map=None):
     """Split local files into (to_upload, unchanged, file ids to delete after the upload succeeds)."""
     to_upload, unchanged, to_delete = [], [], []
     for f in files_to_upload:
-        owned = [e for e in existing_files if is_cli_file(e, f, mission_id)]
-        same = [e for e in owned if "sha256:%s" % hashes[f["fileName"]] in (e.get("tags") or [])]
+        target_folder_id = None
+        if folder_map:
+            target_folder_id = folder_map.get(tuple(f.get("subfolders") or ()))
+        owned = [e for e in existing_files if is_cli_file(e, f, mission_id, target_folder_id=target_folder_id)]
+        file_hash = hashes.get(f.get("relPath") or f["fileName"]) or hashes.get(f["fileName"])
+        same = [e for e in owned if file_hash and "sha256:%s" % file_hash in (e.get("tags") or [])]
         if same:
             unchanged.append(f)
             stale = [e for e in owned if e is not same[0]]
@@ -1108,16 +1317,17 @@ def cmd_submit(args, opener=None):
     from .operations import MUTATION_CREATE_MISSION_PLAN
     from .operations import MUTATION_DELETE_MISSION_FILE
     from .operations import MUTATION_SUBMIT_MISSION_PLAN
-    from .operations import MUTATION_SUBMIT_REPORTS
     from .operations import MUTATION_UPDATE_MISSION
     from .operations import MUTATION_UPDATE_MISSION_PLAN
     from .operations import MUTATION_UPDATE_MISSION_STATUS
     from .operations import QUERY_GET_MISSION_INVITATION
     from .documents import build_plan_markdown
     from .documents import collect_mission_files
+    from .documents import short_mission_folder_name
     from .auth import decode_jwt_payload
     from .auth import ensure_main_token
     from .common import fail
+    from .api import fetch_files_by_board_and_folder
     from .api import fetch_missions_by_board
     from .auth import fetch_my_pods
     from .documents import find_latest_mission_dir
@@ -1146,7 +1356,8 @@ def cmd_submit(args, opener=None):
     title = args.title or meta["title"]
     short_description = args.description or meta["short_description"]
     plan_markdown = build_plan_markdown(mission_dir)
-    files_to_upload = collect_mission_files(mission_dir)
+    phase = getattr(args, "phase", None)
+    files_to_upload = collect_mission_files(mission_dir, phase=phase)
 
     if not plan_markdown and not files_to_upload:
         fail("no mission documents (brief, plan, or report) found in %s" % mission_dir)
@@ -1157,10 +1368,11 @@ def cmd_submit(args, opener=None):
             "mission_dir": os.path.abspath(mission_dir),
             "slug": meta["slug"],
             "title": title,
+            "mission_folder": "Missions/%s" % short_mission_folder_name(title, fallback_id=meta["slug"]),
             "short_description": short_description,
             "has_plan_markdown": bool(plan_markdown),
             "plan_markdown_bytes": len(plan_markdown.encode("utf-8")),
-            "files": [f["fileName"] for f in files_to_upload],
+            "files": [f.get("relPath") or f["fileName"] for f in files_to_upload],
             "s3_bucket": settings["s3_bucket"],
             "s3_region": settings["s3_region"],
             "s3_prefix": settings["s3_prefix"],
@@ -1180,6 +1392,7 @@ def cmd_submit(args, opener=None):
     board_id = board["boardId"]
     pod_hostname = pod.get("hostname") or ""
     pod_bucket = pod.get("bucketName") or ""
+    pod_region = pod.get("region") or ""
     profile_id = (
         args.assigned_agent
         or settings["creds"].get("profile_id")
@@ -1366,84 +1579,144 @@ def cmd_submit(args, opener=None):
     uploaded_files = []
     unchanged_files = []
     replaced_ids = []
+    folder_info = None
     if files_to_upload and not args.skip_reports:
         aws_creds = resolve_aws_credentials(settings["creds"])
         timestamp_ms = int(time.time() * 1000)
         reports_input = []
 
+        subfolder_paths = [tuple(f.get("subfolders") or ()) for f in files_to_upload]
+        folder_info = ensure_board_folder_hierarchy(
+            settings,
+            pod_id_token,
+            board_id,
+            mission_id,
+            title,
+            subfolder_paths=subfolder_paths,
+            opener=opener,
+        )
+
         hashes = {}
         for f in files_to_upload:
+            rel_key = f.get("relPath") or f["fileName"]
             with open(f["path"], "rb") as fh:
-                hashes[f["fileName"]] = hashlib.sha256(fh.read()).hexdigest()
+                hashes[rel_key] = hashlib.sha256(fh.read()).hexdigest()
+
         existing_files = []
         if not created_new_mission:
+            seen_existing_ids = set()
+            for fid in dict.fromkeys(folder_info["folder_map"].values()):
+                for ef in fetch_files_by_board_and_folder(settings, pod_id_token, board_id, fid, opener=opener):
+                    eid = ef.get("id")
+                    if eid and eid not in seen_existing_ids:
+                        seen_existing_ids.add(eid)
+                        existing_files.append(ef)
             try:
-                existing_files = list_mission_files(settings, pod_id_token, board_id, mission_id, opener=opener)
+                for ef in list_mission_files(settings, pod_id_token, board_id, mission_id, opener=opener):
+                    eid = ef.get("id")
+                    if eid and eid not in seen_existing_ids:
+                        seen_existing_ids.add(eid)
+                        existing_files.append(ef)
             except RuntimeError as exc:
-                warn("could not list the mission's current files, uploading all: %s" % exc)
+                if not existing_files:
+                    warn("could not list the mission's current files, uploading all: %s" % exc)
+
         to_upload, unchanged_files, to_delete = plan_file_sync(
-            files_to_upload, existing_files, mission_id, hashes, replace=not args.keep_old
+            files_to_upload,
+            existing_files,
+            mission_id,
+            hashes,
+            replace=not args.keep_old,
+            folder_map=folder_info["folder_map"],
         )
         for f in unchanged_files:
-            info("Unchanged, skipped: %s" % f["fileName"])
+            info("Unchanged, skipped: %s" % (f.get("relPath") or f["fileName"]))
+
+        explicit_bucket = getattr(args, "s3_bucket", None) or os.environ.get("S3_BUCKET_NAME")
+        explicit_region = getattr(args, "s3_region", None) or os.environ.get("S3_REGION")
+        pod_meta_refreshed = False
+
+        def refresh_pod_meta():
+            nonlocal pod_bucket, pod_region, pod_hostname, pod_meta_refreshed
+            if pod_meta_refreshed:
+                return
+            pod_meta_refreshed = True
+            main_token = ensure_main_token(settings, interactive=interactive, opener=opener)
+            for p in fetch_my_pods(settings, main_token, opener=opener):
+                if p.get("podId") == pod_id:
+                    if p.get("bucketName"):
+                        pod_bucket = p["bucketName"]
+                        cfg["pod_bucket"] = pod_bucket
+                    if p.get("region"):
+                        pod_region = p["region"]
+                        cfg["pod_region"] = pod_region
+                    if p.get("hostname"):
+                        pod_hostname = p["hostname"]
+                        cfg["pod_hostname"] = pod_hostname
+                    save_config_json(settings["config_file"], cfg)
+                    break
 
         for item_idx, f in enumerate(to_upload):
-            s3_key = "%s/%s/missions/%s/%d-%s" % (
+            sub_parts = f.get("subfolders") or []
+            s3_sub = ("/".join(sub_parts) + "/") if sub_parts else ""
+            s3_key = "%s/%s/missions/%s/%s%d-%s" % (
                 settings["s3_prefix"],
                 board_id,
                 mission_id,
+                s3_sub,
                 timestamp_ms + item_idx,
                 f["fileName"],
             )
+            upload_bucket = explicit_bucket or pod_bucket or settings["s3_bucket"]
+            upload_region = explicit_region or pod_region or settings["s3_region"]
             if args.skip_s3:
-                host = "%s.s3.%s.amazonaws.com" % (settings["s3_bucket"], settings["s3_region"])
+                host = "%s.s3.%s.amazonaws.com" % (upload_bucket, upload_region)
                 s3_meta = {
-                    "bucket": settings["s3_bucket"],
+                    "bucket": upload_bucket,
                     "key": s3_key,
                     "size": f["fileSize"],
-                    "region": settings["s3_region"],
-                    "s3_uri": "s3://%s/%s" % (settings["s3_bucket"], s3_key),
+                    "region": upload_region,
+                    "s3_uri": "s3://%s/%s" % (upload_bucket, s3_key),
                     "url": "https://%s/%s" % (host, s3_key),
                 }
             else:
                 with open(f["path"], "rb") as fh:
                     body_bytes = fh.read()
                 if not aws_creds and settings.get("edge_proxy"):
-                    # Presigned upload through the edge proxy into the pod's own bucket, as the mobile app does.
-                    if not pod_bucket:
-                        main_token = ensure_main_token(settings, interactive=interactive, opener=opener)
-                        for p in fetch_my_pods(settings, main_token, opener=opener):
-                            if p.get("podId") == pod_id:
-                                pod_bucket = p.get("bucketName") or ""
-                    if not pod_bucket:
+                    # Presigned upload through the edge proxy into the pod's own bucket and region.
+                    if not pod_bucket or not pod_region:
+                        refresh_pod_meta()
+                    target_bucket = explicit_bucket or pod_bucket
+                    target_region = explicit_region or pod_region or settings["s3_region"]
+                    if not target_bucket:
                         fail("cannot upload %s: pod %s has no storage bucket" % (f["fileName"], pod_id))
                     try:
                         s3_meta = upload_bytes_via_edge(
-                            settings, pod_bucket, s3_key, body_bytes, f["fileType"], opener=opener
+                            settings, target_bucket, s3_key, body_bytes, f["fileType"],
+                            opener=opener, region=target_region,
                         )
                     except RuntimeError as exc:
                         fail("failed to upload mission file: %s" % exc)
-                    info("Uploaded %s -> %s" % (f["fileName"], s3_meta["s3_uri"]))
+                    info("Uploaded %s -> %s" % (f.get("relPath") or f["fileName"], s3_meta["s3_uri"]))
                 elif not aws_creds:
                     # Direct mode without AWS keys: upload through the pod web app instead.
                     if not pod_hostname:
-                        main_token = ensure_main_token(settings, interactive=interactive, opener=opener)
-                        for p in fetch_my_pods(settings, main_token, opener=opener):
-                            if p.get("podId") == pod_id:
-                                pod_hostname = p.get("hostname") or ""
+                        refresh_pod_meta()
                     if not pod_hostname:
                         fail("cannot upload %s: pod %s has no hostname" % (f["fileName"], pod_id))
+                    target_region = explicit_region or pod_region or settings["s3_region"]
                     try:
                         s3_meta = upload_bytes_via_pod(
-                            pod_hostname, pod_id, board_id, f["fileName"], body_bytes, f["fileType"], opener=opener
+                            pod_hostname, pod_id, board_id, f["fileName"], body_bytes, f["fileType"],
+                            opener=opener, region=target_region,
                         )
                     except RuntimeError as exc:
                         fail("failed to upload mission file: %s" % exc)
-                    info("Uploaded %s -> %s" % (f["fileName"], s3_meta["s3_uri"]))
+                    info("Uploaded %s -> %s" % (f.get("relPath") or f["fileName"], s3_meta["s3_uri"]))
                 else:
                     s3_meta = upload_bytes_to_s3(
-                        settings["s3_bucket"],
-                        settings["s3_region"],
+                        upload_bucket,
+                        upload_region,
                         s3_key,
                         body_bytes,
                         f["fileType"],
@@ -1451,10 +1724,13 @@ def cmd_submit(args, opener=None):
                         metadata={"missionid": mission_id, "boardid": board_id},
                         opener=opener,
                     )
-                    info("Uploaded %s -> %s" % (f["fileName"], s3_meta["s3_uri"]))
+                    info("Uploaded %s -> %s" % (f.get("relPath") or f["fileName"], s3_meta["s3_uri"]))
 
+            rel_key = f.get("relPath") or f["fileName"]
             reports_input.append({
                 "fileName": f["fileName"],
+                "subfolders": list(f.get("subfolders") or []),
+                "relPath": rel_key,
                 "fileType": f["fileType"],
                 "fileSize": f["fileSize"],
                 "url": s3_meta["url"],
@@ -1466,48 +1742,30 @@ def cmd_submit(args, opener=None):
                     "s3_uri": s3_meta["s3_uri"],
                 },
                 "note": f["note"],
-                "tags": f["tags"] + [mission_id, CLI_FILE_TAG, "sha256:%s" % hashes[f["fileName"]]],
+                "tags": f["tags"] + [mission_id, CLI_FILE_TAG, "sha256:%s" % hashes[rel_key]],
             })
-
-        submit_input = {
-            "missionId": mission_id,
-            "boardId": board_id,
-            "reports": reports_input,
-        }
-        if plan_id:
-            submit_input["planId"] = plan_id
 
         # Nothing changed means no upload and no registration, but stale copies are still cleaned up.
         registered_on_mission = not reports_input
         if reports_input:
             try:
-                rep_data = graphql_request(
-                    settings["endpoint"],
-                    settings["api_key"],
-                    MUTATION_SUBMIT_REPORTS,
-                    {"input": submit_input},
-                    bearer_token=pod_id_token,
+                uploaded_files, folder_info = register_mission_files_in_filemanager(
+                    settings,
+                    pod_id_token,
+                    board_id,
+                    mission_id,
+                    title,
+                    reports_input,
+                    folder_info=folder_info,
                     opener=opener,
                 )
-                rep_res = rep_data.get("assistprofile_submitReports") or {}
-                if rep_res.get("success"):
-                    uploaded_files = rep_res.get("files") or []
-                    registered_on_mission = True
-                    info(
-                        "Registered %d mission report/brief/plan file(s) via assistprofile_submitReports (totalFiles: %s)."
-                        % (len(uploaded_files), rep_res.get("totalFiles"))
-                    )
-                else:
-                    raise RuntimeError(rep_res.get("message") or "submitReports returned success=false")
+                registered_on_mission = True
+                info(
+                    "Registered %d file(s) in Board File Manager under Missions/%s."
+                    % (len(uploaded_files), folder_info["mission_folder_name"])
+                )
             except RuntimeError as exc:
-                if "Mission folder not found" in str(exc) or "missionFolderId" in str(exc):
-                    warn("mission has no missionFolderId; falling back to filemanager_createFolder + filemanager_createFile")
-                    uploaded_files = fallback_upload_via_filemanager(
-                        settings, pod_id_token, board_id, mission_id, title, reports_input, opener=opener
-                    )
-                    info("Registered %d file(s) in Board File Manager." % len(uploaded_files))
-                else:
-                    fail("failed to submit mission reports: %s" % exc)
+                fail("failed to register mission files in Board File Manager: %s" % exc)
 
         # Old versions are removed only after the new ones are registered, so a failure never loses a file.
         if registered_on_mission:
@@ -1555,8 +1813,11 @@ def cmd_submit(args, opener=None):
         "mission_id": mission_id,
         "created_new_mission": created_new_mission,
         "plan_id": plan_id or "",
+        "missions_folder_id": (folder_info or {}).get("missions_folder_id") or "",
+        "mission_folder_id": (folder_info or {}).get("mission_folder_id") or "",
+        "mission_folder_name": (folder_info or {}).get("mission_folder_name") or "",
         "files_submitted": [f.get("fileName") for f in uploaded_files],
-        "files_unchanged": [f["fileName"] for f in unchanged_files],
+        "files_unchanged": [f.get("relPath") or f["fileName"] for f in unchanged_files],
         "previous_versions_removed": len(replaced_ids),
     }
     if getattr(args, "json", False):
@@ -1567,6 +1828,8 @@ def cmd_submit(args, opener=None):
         info("  Board        : %s (%s)" % (result_summary["board_name"] or board_id, board_id))
         info("  Mission ID   : %s (%s)" % (mission_id, title))
         info("  Plan ID      : %s" % (plan_id or "none"))
+        if result_summary["mission_folder_name"]:
+            info("  Folder       : Missions/%s" % result_summary["mission_folder_name"])
         info("  Files        : %s" % (", ".join(result_summary["files_submitted"]) or "none"))
         if unchanged_files:
             info("  Unchanged    : %s" % ", ".join(result_summary["files_unchanged"]))
@@ -1642,9 +1905,10 @@ def _add_common_flags(parser, is_subparser=False):
 
 
 def build_parser():
+    from .common import SIGNUP_REGION_CHOICES
     from .operations import SYNC_MODES
     p = argparse.ArgumentParser(
-        prog="submit_mission.py",
+        prog="actionboard-cli",
         description="Submit ActionBoard mission brief, plan, and report from the CLI.",
     )
     _add_common_flags(p, is_subparser=False)
@@ -1671,6 +1935,11 @@ def build_parser():
     sp_login.add_argument("--provider", choices=["Google", "LinkedIn"], help="go straight to this sign-in provider in the browser")
     sp_login.add_argument("--no-browser", action="store_true", help="print the sign-in link instead of opening a browser")
     sp_login.add_argument("--timeout", type=int, default=300, help="seconds to wait for the browser sign-in (default: 300)")
+
+    sp_signup = sub.add_parser("signup", parents=[common_sub], help="create an ActionBoard account in the browser, then sign in")
+    sp_signup.add_argument("--region", help="region to sign up in: %s" % ", ".join(SIGNUP_REGION_CHOICES))
+    sp_signup.add_argument("--no-input", action="store_true", help="do not prompt; open the sign-up page and stop")
+    sp_signup.add_argument("--json", action="store_true", help="output JSON")
 
     sub.add_parser("logout", parents=[common_sub], help="remove stored tokens from the keychain and credentials file")
 
@@ -1741,6 +2010,8 @@ def build_parser():
     sp_submit.add_argument("--assigned-agent", help="assignedAgentProfileId (defaults to logged-in user's profileId)")
     sp_submit.add_argument("--title", help="override mission title")
     sp_submit.add_argument("--description", help="override mission shortDescription")
+    sp_submit.add_argument("--phase", "--milestone", dest="phase",
+                           help="optional phase or milestone subfolder name inside the mission folder")
     sp_submit.add_argument("--status", choices=["INITIATED", "IN_PROGRESS", "COMPLETED", "FAILED", "ARCHIVED"],
                            help="explicit mission status to set")
     sp_submit.add_argument("--create-mission", action="store_true", help="always create a new mission on the board")
@@ -1754,6 +2025,9 @@ def build_parser():
     sp_submit.add_argument("--no-input", action="store_true", help="fail instead of prompting interactively")
     sp_submit.add_argument("--json", action="store_true", help="output JSON summary")
 
+    from .pod_commands import register as register_pod_commands
+    register_pod_commands(sub, common_sub)
+
     return p
 
 
@@ -1764,8 +2038,9 @@ def main(argv=None, opener=None):
     dispatch = {
         "configure": lambda: cmd_configure(args),
         "login": lambda: cmd_login(args, opener=opener),
+        "signup": lambda: cmd_signup(args, opener=opener),
         "logout": lambda: cmd_logout(args),
-        "status": lambda: cmd_status(args),
+        "status": lambda: cmd_status(args, opener=opener),
         "pods": lambda: cmd_pods(args, opener=opener),
         "boards": lambda: cmd_boards(args, opener=opener),
         "missions": lambda: cmd_missions(args, opener=opener),
@@ -1775,6 +2050,10 @@ def main(argv=None, opener=None):
         "submit": lambda: cmd_submit(args, opener=opener),
         "progress": lambda: cmd_progress(args, opener=opener),
     }
+    from .pod_commands import HANDLERS as pod_handlers
+    from .pod_commands import run as run_pod_command
+    for _name, _handler in pod_handlers.items():
+        dispatch[_name] = lambda _h=_handler: run_pod_command(_h, args, opener=opener)
     try:
         return dispatch[args.subcommand]()
     except RuntimeError as exc:

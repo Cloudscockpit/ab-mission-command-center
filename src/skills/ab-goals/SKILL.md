@@ -5,8 +5,9 @@ description: Create, read, update, and delete Goals on an ActionBoard board. Use
 
 # ActionBoard Goals
 
-All commands use `{{skills_root}}/mission-report/scripts/submit_mission.py` (Python 3.9+, standard
-library only). On Windows use `py` instead of `python`. The Pod and Board come from the project
+All commands run `actionboard-cli` from the `actionboard-mcp` package (the same package as the
+`actionboard` MCP server). It needs [uv](https://docs.astral.sh/uv/); below, `actionboard-cli` is short for
+`uvx --from "git+https://github.com/Cloudscockpit/ab-mission-command-center#subdirectory=packages/actionboard-mcp" actionboard-cli`. The Pod and Board come from the project
 config (`.actionboard/config.json`); pass `--board <id>` to override. Add `--no-input --json` when
 you run commands, because an agent session cannot prompt.
 
@@ -24,12 +25,12 @@ first.
 ## Commands
 
 ```sh
-python {{skills_root}}/mission-report/scripts/submit_mission.py goal list --no-input --json [--status S]
-python {{skills_root}}/mission-report/scripts/submit_mission.py goal get <id> --no-input --json
-python {{skills_root}}/mission-report/scripts/submit_mission.py goal create --title "TEXT" --priority P --no-input --json [--description TEXT] [--status S] [--due ISO] [--start ISO] [--user-id ID]
-python {{skills_root}}/mission-report/scripts/submit_mission.py goal update <id> --no-input --json [--title] [--priority] [--description] [--status] [--due] [--start]
-python {{skills_root}}/mission-report/scripts/submit_mission.py goal status <id> <STATUS> --no-input --json
-python {{skills_root}}/mission-report/scripts/submit_mission.py goal delete <id> --no-input --json [--yes]
+actionboard-cli goal list --no-input --json [--status S]
+actionboard-cli goal get <id> --no-input --json
+actionboard-cli goal create --title "TEXT" --priority P --no-input --json [--description TEXT] [--status S] [--due ISO] [--start ISO] [--user-id ID]
+actionboard-cli goal update <id> --no-input --json [--title] [--priority] [--description] [--status] [--due] [--start]
+actionboard-cli goal status <id> <STATUS> --no-input --json
+actionboard-cli goal delete <id> --no-input --json [--yes]
 ```
 
 Status values: `PENDING`, `IN_PROGRESS`, `COMPLETED`. Priority values: `LOW`, `MEDIUM`, `HIGH`.

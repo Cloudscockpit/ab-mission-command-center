@@ -5,8 +5,9 @@ description: List, upload, download, and delete ActionBoard board files and fold
 
 # ActionBoard board files
 
-All commands use `${CLAUDE_PLUGIN_ROOT}/skills/mission-report/scripts/submit_mission.py` (Python 3.9+, standard
-library only). On Windows use `py` instead of `python`. The Pod and Board come from the project
+All commands run `actionboard-cli` from the `actionboard-mcp` package (the same package as the
+`actionboard` MCP server). It needs [uv](https://docs.astral.sh/uv/); below, `actionboard-cli` is short for
+`uvx --from "git+https://github.com/Cloudscockpit/ab-mission-command-center#subdirectory=packages/actionboard-mcp" actionboard-cli`. The Pod and Board come from the project
 config (`.actionboard/config.json`); pass `--board <id>` to override. Add `--no-input --json` when
 you run commands, because an agent session cannot prompt.
 
@@ -26,12 +27,12 @@ first.
 ## Commands
 
 ```sh
-python ${CLAUDE_PLUGIN_ROOT}/skills/mission-report/scripts/submit_mission.py files folders --no-input --json
-python ${CLAUDE_PLUGIN_ROOT}/skills/mission-report/scripts/submit_mission.py files mkdir "NAME" --no-input --json [--parent <folderId>]
-python ${CLAUDE_PLUGIN_ROOT}/skills/mission-report/scripts/submit_mission.py files list --folder <folderId> --no-input --json
-python ${CLAUDE_PLUGIN_ROOT}/skills/mission-report/scripts/submit_mission.py files upload <path> --folder <folderId> --no-input --json [--note TEXT] [--tags a,b]
-python ${CLAUDE_PLUGIN_ROOT}/skills/mission-report/scripts/submit_mission.py files download <fileId> --no-input --json [--out DIR] [--overwrite]
-python ${CLAUDE_PLUGIN_ROOT}/skills/mission-report/scripts/submit_mission.py files delete <fileId> --no-input --json [--yes]
+actionboard-cli files folders --no-input --json
+actionboard-cli files mkdir "NAME" --no-input --json [--parent <folderId>]
+actionboard-cli files list --folder <folderId> --no-input --json
+actionboard-cli files upload <path> --folder <folderId> --no-input --json [--note TEXT] [--tags a,b]
+actionboard-cli files download <fileId> --no-input --json [--out DIR] [--overwrite]
+actionboard-cli files delete <fileId> --no-input --json [--yes]
 ```
 
 Run `files folders` first to find the folder id to upload into.
