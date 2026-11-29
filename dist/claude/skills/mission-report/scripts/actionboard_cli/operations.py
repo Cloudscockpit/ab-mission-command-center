@@ -185,9 +185,10 @@ query Boards_getMyBoards($podId: String, $searchTerm: String) {
 
 
 QUERY_LIST_MISSIONS_BY_BOARD = """
-query Assistprofile_listMissionsByBoard($boardId: ID!, $limit: Int) {
-  assistprofile_listMissionsByBoard(boardId: $boardId, limit: $limit) {
+query Assistprofile_listMissionsByBoard($boardId: ID!, $pagination: Assistprofile_PaginationInput) {
+  assistprofile_listMissionsByBoard(boardId: $boardId, pagination: $pagination) {
     nextToken
+    total
     items {
       boardId
       missionId
@@ -661,6 +662,27 @@ query Filemanager_foldersByBoardIdIndex($boardId: ID!, $first: Int) {
         folderName
         parentFolderId
       }
+      nextToken
+    }
+  }
+}
+"""
+
+
+# Later pages only: like the goals index, the first page never sends `after`.
+QUERY_FOLDERS_BY_BOARD_AFTER = """
+query Filemanager_foldersByBoardIdIndex($boardId: ID!, $first: Int, $after: String) {
+  filemanager_foldersByBoardIdIndex(boardId: $boardId, first: $first, after: $after) {
+    success
+    message
+    data {
+      items {
+        id
+        boardId
+        folderName
+        parentFolderId
+      }
+      nextToken
     }
   }
 }

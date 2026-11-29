@@ -564,6 +564,62 @@ python scripts/install.py --target antigravity --project ../my-app</code></pre>
     </div>
   </section>
 
+  <section id="signup">
+    <div class="eyebrow">Optional · ActionBoard account</div>
+    <h2>Sign up for ActionBoard to sync missions to a Board</h2>
+    <p class="lede">
+      Missions run without an account. To send them to an ActionBoard Board, pull missions assigned
+      to you, or manage ActionLists, Goals and Board files from your CLI, create an account once.
+      You never type your password or a verification code into the CLI or the chat: the agent
+      opens the page and you finish there.
+    </p>
+
+    <div class="split">
+      <div class="panel">
+        <div class="panel-title">
+          <h3>1 · Create the account</h3>
+          <span class="badge">Browser</span>
+        </div>
+        <p>Run <code>/ab-signup</code> (Codex: <code>$ab-signup</code>) and pick your region:</p>
+        <ul>
+          <li><strong>Bangladesh</strong> (<code>bd</code>): <a href="https://actionboard.com.bd/auth/signup">actionboard.com.bd/auth/signup</a>. Plugin sign-in is available.</li>
+          <li><strong>United States</strong> (<code>us</code>): <a href="https://actionboard.ai/auth/signup">actionboard.ai/auth/signup</a>. You can create the account, but plugin sign-in is not available yet.</li>
+        </ul>
+        <p>Enter your details on the page that opens and verify your email.</p>
+      </div>
+
+      <div class="panel">
+        <div class="panel-title">
+          <h3>2 · Sign in to the plugin</h3>
+          <span class="badge">Browser</span>
+        </div>
+        <p>
+          Run <code>/ab-login</code> (Codex: <code>$ab-login</code>). Sign in with email and
+          password, Google or LinkedIn, then pick your <strong>Pod</strong> and <strong>Board</strong>
+          and choose how missions sync: <code>ask</code>, <code>auto</code> or <code>off</code>.
+        </p>
+        <p>
+          No Pods listed? Missions live on a Board inside a Pod. Ask your team to invite you to theirs,
+          or create one in ActionBoard, then run <code>/ab-login</code> again.
+        </p>
+      </div>
+
+      <div class="panel">
+        <div class="panel-title">
+          <h3>3 · Check the session</h3>
+          <span class="badge">Terminal</span>
+        </div>
+        <p>Ask the agent for <code>status</code>, or run it yourself:</p>
+        <pre><code>python submit_mission.py status</code></pre>
+        <p>
+          It shows who is signed in, how many minutes the session has left, and the selected Pod and
+          Board. Sessions from Google or LinkedIn sign-in last about an hour for now; when one
+          expires the CLI says so, and you run <code>/ab-login</code> again.
+        </p>
+      </div>
+    </div>
+  </section>
+
   <section>
     <div class="eyebrow">Extending · new skills</div>
     <h2>Teaching the Agents something new</h2>

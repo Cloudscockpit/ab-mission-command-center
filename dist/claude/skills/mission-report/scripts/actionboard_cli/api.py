@@ -182,18 +182,66 @@ def fetch_my_boards(settings, pod_id_token, pod_id=None, search_term=None, opene
     return res.get("data") or []
 
 
-def fetch_missions_by_board(settings, pod_id_token, board_id, limit=25, opener=None):
+_PAGE_CAP = 50  # pages per listing; stops a server that keeps returning a nextToken from looping forever
+
+
+def fetch_missions_by_board(settings, pod_id_token, board_id, limit=None, opener=None, page_size=50):
+    """Return the board's missions, following `nextToken` until `limit` missions or the last page.
+
+    The server takes `pagination: {limit, nextToken}`; the first page omits `nextToken`, because
+    a null token is not the same as no token. `limit=None` returns every mission.
+    """
     from .operations import QUERY_LIST_MISSIONS_BY_BOARD
-    data = graphql_request(
-        settings["endpoint"],
-        settings["api_key"],
-        QUERY_LIST_MISSIONS_BY_BOARD,
-        {"boardId": board_id, "limit": limit},
-        bearer_token=pod_id_token,
-        opener=opener,
-    )
-    conn = data.get("assistprofile_listMissionsByBoard") or {}
-    return conn.get("items") or []
+    missions, next_token = [], None
+    for _ in range(_PAGE_CAP):
+        want = page_size if limit is None else min(page_size, limit - len(missions))
+        if want <= 0:
+            break
+        pagination = {"limit": want}
+        if next_token:
+            pagination["nextToken"] = next_token
+        data = graphql_request(
+            settings["endpoint"],
+            settings["api_key"],
+            QUERY_LIST_MISSIONS_BY_BOARD,
+            {"boardId": board_id, "pagination": pagination},
+            bearer_token=pod_id_token,
+            opener=opener,
+        )
+        conn = data.get("assistprofile_listMissionsByBoard") or {}
+        missions.extend(m for m in (conn.get("items") or []) if m)
+        next_token = conn.get("nextToken")
+        if not next_token:
+            break
+    return missions if limit is None else missions[:limit]
+
+
+def fetch_board_folders(settings, pod_id_token, board_id, opener=None, page_size=100):
+    """Return every File Manager folder on the board, following `nextToken` past the first page."""
+    from .operations import QUERY_FOLDERS_BY_BOARD
+    from .operations import QUERY_FOLDERS_BY_BOARD_AFTER
+    folders, after = [], None
+    for _ in range(_PAGE_CAP):
+        variables = {"boardId": board_id, "first": page_size}
+        if after:
+            variables["after"] = after
+        data = graphql_request(
+            settings["endpoint"],
+            settings["api_key"],
+            QUERY_FOLDERS_BY_BOARD_AFTER if after else QUERY_FOLDERS_BY_BOARD,
+            variables,
+            bearer_token=pod_id_token,
+            opener=opener,
+        )
+        envelope = data.get("filemanager_foldersByBoardIdIndex") or {}
+        if envelope.get("success") is False:
+            raise RuntimeError(envelope.get("message") or "foldersByBoardIdIndex returned success=false")
+        conn = envelope.get("data") or {}
+        folders.extend(f for f in (conn.get("items") or []) if f)
+        after = conn.get("nextToken")
+        if not after:
+            break
+    return folders
 
 
 def fetch_missions_by_agent(settings, pod_id_token, agent_profile_id, limit=25, opener=None):
