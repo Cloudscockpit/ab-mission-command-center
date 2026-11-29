@@ -24,13 +24,22 @@ Call `ab_submit_mission`. Arguments, all optional:
 - `mission_id` / `invitation_id`: the board mission to update. A fetched or earlier-submitted
   folder is already linked, so it updates the same mission; otherwise a mission with the same
   title is reused or a new one is created.
-- `status`: `INITIATED`, `IN_PROGRESS`, `COMPLETED`, `FAILED` or `ARCHIVED`. Without one, a
-  folder with `mission-report.md` is marked `COMPLETED`.
+- `status`: `INITIATED`, `IN_PROGRESS`, `REVIEWING`, `COMPLETED`, `FAILED` or `ARCHIVED`. Without
+  one, a folder with `mission-report.md` is marked `REVIEWING`, so the Mission Owner reviews and
+  approves it on the board. If an ActionList is linked in `.actionboard/config.json` and any of its
+  items is not `Done`, the status is left unchanged and `pending_action_items` lists them; tell the
+  user which items are pending. Pass `allow_pending_actions: true` only when the user says to submit anyway.
 - `dry_run: true`: list what would be uploaded, without logging in or changing anything.
 - `keep_old: true`: keep previous versions of changed files instead of replacing them.
-- `phase`: also group the files under `Missions/<mission-name>/<phase>/` (a phase or milestone name).
+- `phase`: a phase or milestone subfolder; used only with the `Missions/` tree below.
 
-Files land in the board's File Manager under `Missions/<mission-name>/`. Re-submitting is idempotent: `skipped_files` lists unchanged files, and only files this
+Submitting needs an ActionAssist Profile. Without one the tool fails with "an ActionAssist Profile is
+required" before it uploads or changes anything: tell the user to create their profile in the
+ActionBoard app, then try again.
+
+Files land in the mission's own folder on the board. The `Missions/<mission-name>/` folder tree is
+off by default; it is used only when `ACTIONBOARD_MISSIONS_FOLDER_HIERARCHY=1` is set in the MCP
+server's environment. Re-submitting is idempotent: `skipped_files` lists unchanged files, and only files this
 integration uploaded are ever replaced; files people uploaded in the app are never touched.
 Report `uploaded_files`, `skipped_files` and `status` to the user in one or two lines.
 

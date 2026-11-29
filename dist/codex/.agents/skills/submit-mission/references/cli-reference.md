@@ -12,8 +12,9 @@ mode or troubleshooting authentication/storage paths. The `ab_*` MCP tools run t
 3. **Select Board:** `boards_getMyBoards` saves `pod_id` and `board_id` in `.actionboard/config.json`.
 4. **Create or Match Mission:** Reuses an existing mission ID (`.actionboard/config.json`, `mission_id`, or title match) or creates a new mission (`assistprofile_createMission`).
 5. **Submit Mission Plan:** Publishes combined Brief + Plan Markdown (`assistprofile_createMissionPlan` / `assistprofile_updateMissionPlan` / `assistprofile_submitMissionPlan`).
-6. **Upload Deliverables & Organize in Board File Manager:** Finds or creates the root `Missions` folder, creates a short subfolder `Missions/<mission-name>/` (plus `<phase-or-milestone>/` with `phase`), preserves nested folders such as `case-files/`, uploads files via edge proxy presigned URLs (or Pod route / AWS SigV4 when AWS keys are set) to the selected Pod's S3 bucket and region, and registers them with `filemanager_createFolder` + `filemanager_createFile`.
-7. **Mark Completed:** Updates mission status to `COMPLETED` when `mission-report.md` is present.
+0. **Require an ActionAssist Profile:** `assistprofile_getMyProfile` (main access token). No profile, or no `profileId`, stops the submit before any Pod exchange, upload or mutation.
+6. **Upload Deliverables:** Uploads files via edge proxy presigned URLs (or Pod route / AWS SigV4 when AWS keys are set) to the selected Pod's S3 bucket and region, then registers them in the mission's own board folder with `assistprofile_submitReports`. With `ACTIONBOARD_MISSIONS_FOLDER_HIERARCHY=1` it instead finds or creates `Missions/<mission-name>/` (plus `<phase-or-milestone>/` with `phase`, and nested folders such as `case-files/`) and registers them with `filemanager_createFolder` + `filemanager_createFile`.
+7. **Hand over for review:** Updates mission status to `REVIEWING` when `mission-report.md` is present, unless the ActionList linked in `.actionboard/config.json` (`actionlist_id`) still has items that are not `Done` (`--allow-pending-actions` overrides).
 
 ## Direct mode configuration (optional)
 

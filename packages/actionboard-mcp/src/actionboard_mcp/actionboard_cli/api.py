@@ -185,7 +185,16 @@ def fetch_my_boards(settings, pod_id_token, pod_id=None, search_term=None, opene
 _PAGE_CAP = 50  # pages per listing; stops a server that keeps returning a nextToken from looping forever
 
 
-def fetch_missions_by_board(settings, pod_id_token, board_id, limit=None, opener=None, page_size=50):
+def fetch_my_profile(settings, main_token, opener=None):
+    """The signed-in user's ActionAssist Profile (None when the account has none). Takes the main access token."""
+    from .operations import QUERY_GET_MY_PROFILE
+    data = graphql_request(settings["endpoint"], settings["api_key"], QUERY_GET_MY_PROFILE, None,
+                           bearer_token=main_token, opener=opener)
+    return data.get("assistprofile_getMyProfile")
+
+
+def fetch_missions_by_board(settings, pod_id_token, board_id, limit=None, opener=None, page_size=50,
+                            mission_filter=None, search=None, sort=None):
     """Return the board's missions, following `nextToken` until `limit` missions or the last page.
 
     The server takes `pagination: {limit, nextToken}`; the first page omits `nextToken`, because
@@ -204,7 +213,8 @@ def fetch_missions_by_board(settings, pod_id_token, board_id, limit=None, opener
             settings["endpoint"],
             settings["api_key"],
             QUERY_LIST_MISSIONS_BY_BOARD,
-            {"boardId": board_id, "pagination": pagination},
+            dict({"boardId": board_id, "pagination": pagination},
+                 **{k: v for k, v in (("filter", mission_filter), ("search", search), ("sort", sort)) if v}),
             bearer_token=pod_id_token,
             opener=opener,
         )
@@ -242,22 +252,6 @@ def fetch_board_folders(settings, pod_id_token, board_id, opener=None, page_size
         if not after:
             break
     return folders
-
-
-def fetch_missions_by_agent(settings, pod_id_token, agent_profile_id, limit=25, opener=None):
-    from .operations import QUERY_LIST_MISSIONS_BY_AGENT
-    if not agent_profile_id:
-        return []
-    data = graphql_request(
-        settings["endpoint"],
-        settings["api_key"],
-        QUERY_LIST_MISSIONS_BY_AGENT,
-        {"actionAssistAgentId": agent_profile_id, "limit": limit},
-        bearer_token=pod_id_token,
-        opener=opener,
-    )
-    conn = data.get("assistprofile_listMissionsByAgent") or {}
-    return conn.get("items") or []
 
 
 def fetch_my_invitations(settings, pod_id_token, status=None, limit=25, opener=None):

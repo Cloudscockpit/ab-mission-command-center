@@ -185,8 +185,14 @@ query Boards_getMyBoards($podId: String, $searchTerm: String) {
 
 
 QUERY_LIST_MISSIONS_BY_BOARD = """
-query Assistprofile_listMissionsByBoard($boardId: ID!, $pagination: Assistprofile_PaginationInput) {
-  assistprofile_listMissionsByBoard(boardId: $boardId, pagination: $pagination) {
+query Assistprofile_listMissionsByBoard(
+  $boardId: ID!
+  $pagination: Assistprofile_PaginationInput
+  $filter: Assistprofile_MissionFilterInput
+  $search: String
+  $sort: Assistprofile_MissionSortInput
+) {
+  assistprofile_listMissionsByBoard(boardId: $boardId, pagination: $pagination, filter: $filter, search: $search, sort: $sort) {
     nextToken
     total
     items {
@@ -341,36 +347,6 @@ query Assistprofile_getMission($boardId: ID!, $missionId: ID!) {
 """
 
 
-QUERY_LIST_MISSIONS_BY_AGENT = """
-query Assistprofile_listMissionsByAgent($actionAssistAgentId: ID!, $limit: Int) {
-  assistprofile_listMissionsByAgent(actionAssistAgentId: $actionAssistAgentId, limit: $limit) {
-    nextToken
-    items {
-      boardId
-      missionId
-      ownerProfileId
-      assignedAgentProfileId
-      title
-      shortDescription
-      startDate
-      endDate
-      status
-      available2AAgent
-      invitationMode
-      selectionStatus
-      selectedProfileId
-      selectedPlanId
-      createdAt
-      updatedAt
-      missionFolderId
-      reportsSubfolderId
-      totalFiles
-    }
-  }
-}
-"""
-
-
 QUERY_GET_MISSION_PLAN = """
 query Assistprofile_getMissionPlan($missionId: ID!, $planId: ID!) {
   assistprofile_getMissionPlan(missionId: $missionId, planId: $planId) {
@@ -515,6 +491,11 @@ CLI_FILE_TAG = "actionboard-cli"  # marks files this CLI registered, so re-submi
 
 
 SYNC_MODES = ("ask", "auto", "off")
+# Statuses this CLI sets on a mission. REVIEWING hands a finished mission to its owner for approval.
+MISSION_STATUSES = ("INITIATED", "IN_PROGRESS", "REVIEWING", "COMPLETED", "FAILED", "ARCHIVED")
+# Assistprofile_MissionStatus values accepted by the listMissionsByBoard status filter (live schema, 2026-11-30).
+MISSION_FILTER_STATUSES = ("INITIATED", "IN_PROGRESS", "COMPLETED", "FAILED", "ARCHIVED", "Invitation", "workflow",
+                           "DRAFT", "OPEN", "REVIEWING", "SELECTED", "ASSIGNED")
 
 
 _MISSION_FILES_SELECTION = """{
@@ -937,6 +918,28 @@ query Actionlists_getAllActions($input: Actionlists_GetAllActionsInput!) {
   }
 }
 """ % _ACTION_FIELDS
+
+# Takes the main (login) access token, not a Pod token: the Pod pool's keys are not trusted for it.
+QUERY_GET_MY_PROFILE = """
+query Assistprofile_getMyProfile {
+  assistprofile_getMyProfile {
+    id
+    profileId
+    userId
+    status
+    profileVerified
+  }
+}
+"""
+
+MUTATION_ASSIGN_ACTIONLIST_ITEM = """
+mutation Actionlists_assignActionlistItem($input: Actionlists_AssignUserInActionListOrItemInput!) {
+  actionlists_assignActionlistItem(input: $input) {
+    success
+    message
+  }
+}
+"""
 
 MUTATION_CREATE_ACTION_GOAL = """
 mutation Actiongoals_createActionGoal($input: Actiongoals_CreateActionGoalInput!) {

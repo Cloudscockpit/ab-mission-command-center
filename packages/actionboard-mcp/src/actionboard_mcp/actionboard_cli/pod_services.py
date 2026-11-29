@@ -292,6 +292,14 @@ def update_action(settings, pod_token, board_id, action_id, fields, version=None
                 "actionlists_updateAction", opener)
 
 
+def assign_action(settings, pod_token, action_id, profile_ids, opener=None):
+    """Assign profiles to an action item (actionlists_assignActionlistItem, type ACTION_ITEM)."""
+    from .operations import MUTATION_ASSIGN_ACTIONLIST_ITEM
+    body = {"actionListOrItemId": action_id, "assignedProfileIds": list(profile_ids), "type": "ACTION_ITEM"}
+    return _gql(settings, pod_token, MUTATION_ASSIGN_ACTIONLIST_ITEM, {"input": body},
+                "actionlists_assignActionlistItem", opener, allow_empty=True)
+
+
 def delete_action(settings, pod_token, board_id, action_id, opener=None):
     from .operations import MUTATION_DELETE_ACTION
     current = get_action(settings, pod_token, action_id, opener=opener)

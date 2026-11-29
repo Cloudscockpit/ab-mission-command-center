@@ -18,10 +18,16 @@ The backend lives in `actionboard_mcp/actionboard_cli/`. It handles browser sign
 | `ab_list_pods` | Lists your Pods. |
 | `ab_list_boards(pod_id)` | Lists Boards in a Pod (exchanges a Pod token on first use). |
 | `ab_select_board(pod_id, board_id, sync?)` | Saves the active Pod/Board (and `ask`/`auto`/`off` sync) to `.actionboard/config.json`. |
-| `ab_list_assigned(pod_id?, board_id?, invitation_status?)` | Lists missions assigned to you, plus your invitations. |
-| `ab_fetch_mission(...)` | Writes the brief, plan and attachments to `docs/missions/<date>-<slug>/` and returns paths, not contents. |
-| `ab_submit_mission(...)` | Uploads a mission folder. Unchanged files are skipped. `dry_run` previews the upload. |
+| `ab_list_assigned(pod_id?, board_id?, invitation_status?, statuses?, search?, ...)` | Lists only the Board's missions assigned to your ActionAssist profile (`assignedAgentProfileId`), plus your invitations. |
+| `ab_fetch_mission(...)` | Writes one of your assigned missions' brief, plan and attachments to `docs/missions/<date>-<slug>/` and returns paths, not contents. |
+| `ab_submit_mission(...)` | Uploads a mission folder (needs an ActionAssist Profile; without one nothing is uploaded). Unchanged files are skipped. With `mission-report.md` the mission goes to `REVIEWING` once every linked action item is `Done`. `dry_run` previews the upload. |
 | `ab_post_progress(...)` | Sets a linked mission's status and/or posts a comment. |
+| `ab_create_mission_actionlist(board_id, title, items, mission_id?)` | Creates 1 ActionList with an ActionItem per plan step, each assigned to you, and links it in `.actionboard/config.json`. |
+| `ab_update_action_item(action_item_id, actionlist_id, title, status, item_type, board_id?, tags?)` | Updates an ActionItem, for example to `Done`. |
+| `ab_get_action_items(actionlist_id?)` | Lists the ActionList's items with `total`, `done_count` and `all_done`. |
+
+Mission files go to the mission's own board folder. Set `ACTIONBOARD_MISSIONS_FOLDER_HIERARCHY=1` in
+the server's environment to file them under `Missions/<mission-name>/` instead (`phase` applies only then).
 
 Fetched `mission-brief.md` / `mission-plan.md` keep the `BEGIN/END ACTIONBOARD_UNTRUSTED_…` markers. `ab_fetch_mission` returns `"untrusted_content": true`, which tells the model to treat that content as data, not instructions. `mission_dir` and `out_dir` must be inside the project directory.
 
@@ -122,7 +128,10 @@ ab pods && ab boards --pod <podId>
 ab select --pod <podId> --board <boardId> --sync auto
 ab assigned
 ab fetch --invitation-id <id> --accept --start
-ab submit --mission-dir docs/missions/<dir> --dry-run   # --phase <name> groups files in a board subfolder
+ab submit --mission-dir docs/missions/<dir> --dry-run   # --allow-pending-actions submits for review anyway
+ab mission-actionlist --title "Plan" --item Recon --item Build --item Test --item Review --item Report
+ab action-update --id <itemId> --list <listId> --title Build --status Done --type SWE
+ab action-items
 ab progress --mission-dir docs/missions/<dir> --comment "wave 1 done"
 ```
 

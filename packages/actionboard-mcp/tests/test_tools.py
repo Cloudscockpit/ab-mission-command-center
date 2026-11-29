@@ -10,7 +10,8 @@ import pytest
 from conftest import MISSION_DIR, call, data, ref
 
 ALL_TOOLS = {"ab_auth_status", "ab_login", "ab_logout", "ab_list_pods", "ab_list_boards", "ab_select_board",
-             "ab_list_assigned", "ab_fetch_mission", "ab_submit_mission", "ab_post_progress"}
+             "ab_list_assigned", "ab_fetch_mission", "ab_submit_mission", "ab_post_progress",
+             "ab_create_mission_actionlist", "ab_update_action_item", "ab_get_action_items"}
 
 # Each tool that talks to ActionBoard, with arguments that would otherwise succeed.
 NEEDS_AUTH = [
@@ -42,7 +43,8 @@ def test_all_tools_are_listed():
 def test_auth_status_logged_out(transport):
     status = data(call("ab_auth_status"))
     assert status == {
-        "logged_in": False, "email": None, "profile_id": None, "connection_mode": "edge", "token_store": "none",
+        "logged_in": False, "session": "none", "access_token_expires_in": None, "renewal_error": None,
+        "email": None, "profile_id": None, "connection_mode": "edge", "token_store": "none",
         "active_pod_id": None, "active_pod_name": None, "active_board_id": None, "active_board_name": None,
         "sync_mode": "ask",
     }
@@ -117,9 +119,10 @@ def test_select_rejects_unknown_board_and_sync(logged_in):
 
 
 def test_list_assigned(logged_in):
+    select()
     result = data(call("ab_list_assigned"))
     assert result["pod_id"] == "pod-alpha-1"
-    assert "mission-assigned-555" in [m["missionId"] for m in result["missions"]]
+    assert [m["missionId"] for m in result["missions"]] == ["mission-assigned-555"]
     assert "inv-boss-888" in [i["invitationId"] for i in result["invitations"]]
     assert call("ab_list_assigned", invitation_status="MAYBE").is_error
 
@@ -167,7 +170,7 @@ def test_submit_uploads_then_skips_unchanged(logged_in, mission_dir):
     assert sorted(first["uploaded_files"]) == sorted(
         ["mission-report.md", "mission-report.html", "mission-report.jsonld", "mission-brief.md", "mission-plan.md"])
     assert first["skipped_files"] == []
-    assert first["status"] == "COMPLETED"  # a mission-report.md means done, as in the CLI
+    assert first["status"] == "REVIEWING"  # a mission-report.md hands it to the owner for review
     assert len(logged_in.s3_signs) == 5 and len(logged_in.s3_puts) == 5
 
     second = data(call("ab_submit_mission"))  # mission_dir auto-detected
@@ -238,7 +241,8 @@ def test_project_tools_refuse_home_as_project(logged_in, monkeypatch, name, args
     assert not (Path.home() / "docs").exists()
 
 
-def test_submit_phase_groups_files_in_a_board_subfolder(logged_in, mission_dir):
+def test_submit_phase_groups_files_in_a_board_subfolder(logged_in, mission_dir, monkeypatch):
+    monkeypatch.setenv("ACTIONBOARD_MISSIONS_FOLDER_HIERARCHY", "1")
     select()
     result = data(call("ab_submit_mission", mission_dir=mission_dir, phase="wave-2"))
     assert result["uploaded_files"]

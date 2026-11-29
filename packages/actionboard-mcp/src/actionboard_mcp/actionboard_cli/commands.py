@@ -30,6 +30,74 @@ def prompt_choice(prompt_text, items, label_fn, allow_zero_label=None):
         info("Please enter a valid number.")
 
 
+MISSIONS_FOLDER_HIERARCHY_ENV = "ACTIONBOARD_MISSIONS_FOLDER_HIERARCHY"
+PROFILE_REQUIRED_MESSAGE = (
+    "an ActionAssist Profile is required before you can submit mission reports, and this ActionBoard "
+    "account has none. Create your ActionAssist Profile in the ActionBoard app, then submit again. "
+    "Nothing was uploaded and nothing on the board was changed."
+)
+
+
+def missions_folder_hierarchy_enabled():
+    """The Missions/<mission-name>/ folder tree (PR #12) is opt-in; by default files go to the mission's own folder."""
+    return os.environ.get(MISSIONS_FOLDER_HIERARCHY_ENV, "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def require_my_profile_id(settings, interactive=False, opener=None):
+    """The signed-in user's ActionAssist profileId; fails (exit 2) when the account has no profile."""
+    from .api import fetch_my_profile
+    from .auth import ensure_main_token
+    from .common import fail
+    main_token = ensure_main_token(settings, interactive=interactive, opener=opener)
+    profile = fetch_my_profile(settings, main_token, opener=opener) or {}
+    if not profile.get("profileId"):
+        fail(PROFILE_REQUIRED_MESSAGE)
+    return profile["profileId"]
+
+
+def fetch_assigned_missions(settings, pod_id_token, board_id, profile_id, statuses=None, search=None,
+                            sort=None, start_date_range=None, opener=None):
+    """Board missions assigned to profile_id only, filtered on the server by assignedAgentProfileId."""
+    from .api import fetch_missions_by_board
+    mission_filter = {"assignedAgentProfileId": profile_id}
+    if statuses:
+        mission_filter["status"] = list(statuses)
+    if start_date_range:
+        mission_filter["startDateRange"] = start_date_range
+    missions = fetch_missions_by_board(settings, pod_id_token, board_id, opener=opener,
+                                       mission_filter=mission_filter, search=search, sort=sort)
+    # Belt and braces: never hand back another user's or an unassigned mission, even if the server ignored the filter.
+    return [m for m in missions if m.get("assignedAgentProfileId") == profile_id]
+
+
+def _mission_query_args(args):
+    """statuses/search/sort/start range from CLI or core args (all optional)."""
+    start_range = {k: v for k, v in (("from", getattr(args, "start_from", None)),
+                                     ("to", getattr(args, "start_to", None))) if v}
+    sort = None
+    if getattr(args, "sort_field", None):
+        sort = {"field": args.sort_field, "order": getattr(args, "sort_order", None) or "ASC"}
+    return {"statuses": getattr(args, "mission_status", None) or None, "search": getattr(args, "search", None) or None,
+            "sort": sort, "start_date_range": start_range or None}
+
+
+def pending_action_items(settings, pod_id_token, cfg, mission_id, opener=None):
+    """Items of the ActionList linked in config (for this mission, or for none in particular) that are not Done."""
+    from .pod_services import list_actions
+    actionlist_id = cfg.get("actionlist_id")
+    if not actionlist_id or cfg.get("actionlist_mission_id") not in (None, "", mission_id):
+        return []
+    items, token = [], None
+    for _ in range(20):
+        page = list_actions(settings, pod_id_token, actionlist_id, limit=100, next_token=token, opener=opener)
+        items.extend(page["items"])
+        token = page["nextToken"]
+        if not token:
+            break
+    return [{"id": i.get("id"), "title": i.get("ActionItem") or "", "status": i.get("ActionStatus") or ""}
+            for i in items if i and i.get("ActionStatus") != "Done"]
+
+
 def select_pod_and_board(settings, main_token=None, pod_arg=None, board_arg=None, interactive=True, opener=None):
     from .auth import ensure_main_token
     from .auth import ensure_pod_id_token
@@ -862,32 +930,24 @@ def _resolve_pod_token_and_profile(settings, main_token=None, pod_arg=None, inte
 
 
 def cmd_assigned(args, opener=None):
-    from .api import fetch_missions_by_agent
-    from .api import fetch_missions_by_board
     from .api import fetch_my_invitations
     from .common import info
+    from .common import warn
     from .auth import resolve_settings
     settings = resolve_settings(args.credentials_file, args.config, args)
     interactive = not getattr(args, "no_input", False) and sys.stdin.isatty()
-    pod, pod_id_token, profile_id = _resolve_pod_token_and_profile(
+    pod, pod_id_token, _ = _resolve_pod_token_and_profile(
         settings, None, pod_arg=args.pod, interactive=interactive, opener=opener
     )
+    profile_id = require_my_profile_id(settings, interactive=interactive, opener=opener)
     board_filter = args.board or settings["cfg"].get("board_id")
 
     assigned_missions = []
-    if profile_id:
-        try:
-            assigned_missions = fetch_missions_by_agent(settings, pod_id_token, profile_id, opener=opener)
-        except Exception:
-            assigned_missions = []
-
-    if board_filter and not assigned_missions:
-        board_missions = fetch_missions_by_board(settings, pod_id_token, board_filter, opener=opener)
-        for m in board_missions:
-            if not profile_id or m.get("assignedAgentProfileId") == profile_id or m.get("selectedProfileId") == profile_id:
-                assigned_missions.append(m)
-    elif args.board:
-        assigned_missions = [m for m in assigned_missions if m.get("boardId") == args.board]
+    if board_filter:
+        assigned_missions = fetch_assigned_missions(
+            settings, pod_id_token, board_filter, profile_id, opener=opener, **_mission_query_args(args))
+    else:
+        warn("no board selected, so assigned missions are not listed. Pass --board <boardId> or run `actionboard-cli select`.")
 
     invitations = []
     try:
@@ -950,8 +1010,6 @@ def cmd_fetch(args, opener=None):
     from .api import fetch_files_by_board_and_folder
     from .api import fetch_mission
     from .api import fetch_mission_plans
-    from .api import fetch_missions_by_agent
-    from .api import fetch_missions_by_board
     from .api import fetch_my_invitations
     from .api import graphql_request
     from .common import info
@@ -963,9 +1021,10 @@ def cmd_fetch(args, opener=None):
     from .common import warn
     settings = resolve_settings(args.credentials_file, args.config, args)
     interactive = not getattr(args, "no_input", False) and sys.stdin.isatty()
-    pod, pod_id_token, profile_id = _resolve_pod_token_and_profile(
+    pod, pod_id_token, _ = _resolve_pod_token_and_profile(
         settings, None, pod_arg=args.pod, interactive=interactive, opener=opener
     )
+    profile_id = require_my_profile_id(settings, interactive=interactive, opener=opener)
     pod_id = pod["podId"]
     cfg = settings["cfg"]
     board_id = args.board or cfg.get("board_id")
@@ -995,13 +1054,10 @@ def cmd_fetch(args, opener=None):
 
     if not mission_id:
         candidates = []
-        if profile_id:
-            try:
-                for m in fetch_missions_by_agent(settings, pod_id_token, profile_id, opener=opener):
-                    if not args.board or m.get("boardId") == args.board:
-                        candidates.append({"kind": "assigned", "mission": m, "invitation": None})
-            except Exception:
-                pass
+        if board_id:
+            for m in fetch_assigned_missions(settings, pod_id_token, board_id, profile_id, opener=opener,
+                                             **_mission_query_args(args)):
+                candidates.append({"kind": "assigned", "mission": m, "invitation": None})
         try:
             for inv in fetch_my_invitations(settings, pod_id_token, opener=opener):
                 if inv.get("status") in ("PENDING", "ACCEPTED") and (not args.board or inv.get("boardId") == args.board):
@@ -1011,10 +1067,6 @@ def cmd_fetch(args, opener=None):
                             candidates.append({"kind": "invitation", "mission": m_obj, "invitation": inv})
         except Exception:
             pass
-
-        if not candidates and board_id:
-            for m in fetch_missions_by_board(settings, pod_id_token, board_id, opener=opener):
-                candidates.append({"kind": "board", "mission": m, "invitation": None})
 
         if not candidates:
             fail("no assigned missions or invitations found. Pass --board <boardId> --mission-id <missionId>.")
@@ -1041,18 +1093,13 @@ def cmd_fetch(args, opener=None):
             invitation_id = picked["invitation"].get("invitationId")
 
     if not selected_mission:
-        if not board_id:
-            # Try locating boardId from assigned missions or invitations
-            if profile_id:
-                for m in fetch_missions_by_agent(settings, pod_id_token, profile_id, opener=opener):
-                    if m.get("missionId") == mission_id:
-                        selected_mission = m
-                        board_id = m.get("boardId")
-                        break
         if not selected_mission and board_id:
             selected_mission = fetch_mission(settings, pod_id_token, board_id, mission_id, opener=opener)
         if not selected_mission:
             fail("could not find mission %s (pass --board <boardId>)" % mission_id)
+        # A mission named without an invitation must be assigned to you; never pull someone else's.
+        if not invitation_id and selected_mission.get("assignedAgentProfileId") != profile_id:
+            fail("mission %s is not assigned to you. Use `assigned` to list your missions." % mission_id)
 
     if invitation_id and getattr(args, "accept", False):
         acc_data = graphql_request(
@@ -1320,11 +1367,11 @@ def cmd_submit(args, opener=None):
     from .operations import MUTATION_UPDATE_MISSION
     from .operations import MUTATION_UPDATE_MISSION_PLAN
     from .operations import MUTATION_UPDATE_MISSION_STATUS
+    from .operations import MUTATION_SUBMIT_REPORTS
     from .operations import QUERY_GET_MISSION_INVITATION
     from .documents import build_plan_markdown
     from .documents import collect_mission_files
     from .documents import short_mission_folder_name
-    from .auth import decode_jwt_payload
     from .auth import ensure_main_token
     from .common import fail
     from .api import fetch_files_by_board_and_folder
@@ -1368,7 +1415,8 @@ def cmd_submit(args, opener=None):
             "mission_dir": os.path.abspath(mission_dir),
             "slug": meta["slug"],
             "title": title,
-            "mission_folder": "Missions/%s" % short_mission_folder_name(title, fallback_id=meta["slug"]),
+            "mission_folder": ("Missions/%s" % short_mission_folder_name(title, fallback_id=meta["slug"])
+                               if missions_folder_hierarchy_enabled() else None),
             "short_description": short_description,
             "has_plan_markdown": bool(plan_markdown),
             "plan_markdown_bytes": len(plan_markdown.encode("utf-8")),
@@ -1379,6 +1427,9 @@ def cmd_submit(args, opener=None):
         }
         info(json.dumps(summary, indent=2))
         return 0
+
+    # Hard block first: no ActionAssist Profile means no Pod exchange, no S3 upload and no mutation.
+    my_profile_id = require_my_profile_id(settings, interactive=interactive, opener=opener)
 
     pod, board, pod_id_token = select_pod_and_board(
         settings,
@@ -1393,12 +1444,7 @@ def cmd_submit(args, opener=None):
     pod_hostname = pod.get("hostname") or ""
     pod_bucket = pod.get("bucketName") or ""
     pod_region = pod.get("region") or ""
-    profile_id = (
-        args.assigned_agent
-        or settings["creds"].get("profile_id")
-        or decode_jwt_payload(pod_id_token).get("custom:profileId")
-        or ""
-    )
+    profile_id = args.assigned_agent or my_profile_id
 
     cfg = settings["cfg"]
     missions_map = cfg.get("missions") if isinstance(cfg.get("missions"), dict) else {}
@@ -1585,16 +1631,18 @@ def cmd_submit(args, opener=None):
         timestamp_ms = int(time.time() * 1000)
         reports_input = []
 
-        subfolder_paths = [tuple(f.get("subfolders") or ()) for f in files_to_upload]
-        folder_info = ensure_board_folder_hierarchy(
-            settings,
-            pod_id_token,
-            board_id,
-            mission_id,
-            title,
-            subfolder_paths=subfolder_paths,
-            opener=opener,
-        )
+        use_folder_hierarchy = missions_folder_hierarchy_enabled()
+        if use_folder_hierarchy:
+            subfolder_paths = [tuple(f.get("subfolders") or ()) for f in files_to_upload]
+            folder_info = ensure_board_folder_hierarchy(
+                settings,
+                pod_id_token,
+                board_id,
+                mission_id,
+                title,
+                subfolder_paths=subfolder_paths,
+                opener=opener,
+            )
 
         hashes = {}
         for f in files_to_upload:
@@ -1605,7 +1653,7 @@ def cmd_submit(args, opener=None):
         existing_files = []
         if not created_new_mission:
             seen_existing_ids = set()
-            for fid in dict.fromkeys(folder_info["folder_map"].values()):
+            for fid in dict.fromkeys((folder_info or {}).get("folder_map", {}).values()):
                 for ef in fetch_files_by_board_and_folder(settings, pod_id_token, board_id, fid, opener=opener):
                     eid = ef.get("id")
                     if eid and eid not in seen_existing_ids:
@@ -1627,7 +1675,7 @@ def cmd_submit(args, opener=None):
             mission_id,
             hashes,
             replace=not args.keep_old,
-            folder_map=folder_info["folder_map"],
+            folder_map=(folder_info or {}).get("folder_map"),
         )
         for f in unchanged_files:
             info("Unchanged, skipped: %s" % (f.get("relPath") or f["fileName"]))
@@ -1747,7 +1795,26 @@ def cmd_submit(args, opener=None):
 
         # Nothing changed means no upload and no registration, but stale copies are still cleaned up.
         registered_on_mission = not reports_input
-        if reports_input:
+        if reports_input and not use_folder_hierarchy:
+            # Default: the mission's own board folder, as before the opt-in Missions/ tree.
+            submit_input = {"missionId": mission_id, "boardId": board_id, "reports": [
+                {k: v for k, v in r.items() if k not in ("subfolders", "relPath")} for r in reports_input]}
+            if plan_id:
+                submit_input["planId"] = plan_id
+            try:
+                rep_data = graphql_request(settings["endpoint"], settings["api_key"], MUTATION_SUBMIT_REPORTS,
+                                           {"input": submit_input}, bearer_token=pod_id_token, opener=opener)
+                rep_res = rep_data.get("assistprofile_submitReports") or {}
+                if not rep_res.get("success"):
+                    raise RuntimeError(rep_res.get("message") or "submitReports returned success=false")
+            except RuntimeError as exc:
+                hint = (" Set %s=1 to file it under Missions/<mission-name>/ instead." % MISSIONS_FOLDER_HIERARCHY_ENV
+                        if "folder" in str(exc).lower() else "")
+                fail("failed to register mission files on the mission: %s.%s" % (exc, hint))
+            uploaded_files = rep_res.get("files") or []
+            registered_on_mission = True
+            info("Registered %d file(s) in the mission's board folder." % len(uploaded_files))
+        elif reports_input:
             try:
                 uploaded_files, folder_info = register_mission_files_in_filemanager(
                     settings,
@@ -1787,7 +1854,15 @@ def cmd_submit(args, opener=None):
 
     target_status = args.status
     if not target_status and os.path.exists(os.path.join(mission_dir, "mission-report.md")):
-        target_status = "COMPLETED"
+        target_status = "REVIEWING"
+    pending_items = []
+    if target_status == "REVIEWING":
+        pending_items = pending_action_items(settings, pod_id_token, cfg, mission_id, opener=opener)
+        if pending_items and not getattr(args, "allow_pending_actions", False):
+            warn("mission not marked REVIEWING: %d action item(s) are not Done: %s" % (
+                len(pending_items), "; ".join("%s [%s]" % (i["title"], i["status"]) for i in pending_items)))
+            target_status = None
+    status_set = None
     if target_status:
         try:
             graphql_request(
@@ -1799,6 +1874,7 @@ def cmd_submit(args, opener=None):
                 opener=opener,
             )
             info("Updated mission status to %s." % target_status)
+            status_set = target_status
         except Exception as exc:
             warn("could not update mission status to %s: %s" % (target_status, exc))
 
@@ -1819,6 +1895,8 @@ def cmd_submit(args, opener=None):
         "files_submitted": [f.get("fileName") for f in uploaded_files],
         "files_unchanged": [f.get("relPath") or f["fileName"] for f in unchanged_files],
         "previous_versions_removed": len(replaced_ids),
+        "status": status_set,
+        "pending_action_items": pending_items,
     }
     if getattr(args, "json", False):
         info(json.dumps(result_summary, indent=2))
@@ -1830,6 +1908,8 @@ def cmd_submit(args, opener=None):
         info("  Plan ID      : %s" % (plan_id or "none"))
         if result_summary["mission_folder_name"]:
             info("  Folder       : Missions/%s" % result_summary["mission_folder_name"])
+        else:
+            info("  Folder       : the mission's own board folder")
         info("  Files        : %s" % (", ".join(result_summary["files_submitted"]) or "none"))
         if unchanged_files:
             info("  Unchanged    : %s" % ", ".join(result_summary["files_unchanged"]))
@@ -1904,8 +1984,20 @@ def _add_common_flags(parser, is_subparser=False):
     parser.add_argument("--s3-prefix", default=sup, help="override S3 key prefix (default: PremiumBoardKB/Boards/Investor+Boards)")
 
 
+def _add_mission_filter_flags(parser):
+    from .operations import MISSION_FILTER_STATUSES
+    parser.add_argument("--mission-status", action="append", choices=MISSION_FILTER_STATUSES,
+                        help="only missions in this status (repeatable)")
+    parser.add_argument("--search", help="search mission titles")
+    parser.add_argument("--start-from", help="missions starting at or after this AWSDateTime")
+    parser.add_argument("--start-to", help="missions starting at or before this AWSDateTime")
+    parser.add_argument("--sort-field", choices=("CREATED_AT", "START_DATE", "END_DATE", "TITLE", "STATUS"))
+    parser.add_argument("--sort-order", choices=("ASC", "DESC"))
+
+
 def build_parser():
     from .common import SIGNUP_REGION_CHOICES
+    from .operations import MISSION_STATUSES
     from .operations import SYNC_MODES
     p = argparse.ArgumentParser(
         prog="actionboard-cli",
@@ -1970,6 +2062,7 @@ def build_parser():
                              help="filter invitations by status")
     sp_assigned.add_argument("--no-input", action="store_true", help="do not prompt interactively")
     sp_assigned.add_argument("--json", action="store_true", help="output JSON")
+    _add_mission_filter_flags(sp_assigned)
 
     sp_fetch = sub.add_parser("fetch", parents=[common_sub], help="fetch an assigned mission's brief and plan to start work")
     sp_fetch.add_argument("--pod", help="pod ID, slug, or name")
@@ -1982,6 +2075,7 @@ def build_parser():
     sp_fetch.add_argument("--start", action="store_true", help="update mission status to IN_PROGRESS after fetching")
     sp_fetch.add_argument("--no-input", action="store_true", help="fail or auto-pick first assigned mission instead of prompting")
     sp_fetch.add_argument("--json", action="store_true", help="output JSON summary")
+    _add_mission_filter_flags(sp_fetch)
 
     sp_select = sub.add_parser("select", parents=[common_sub], help="interactively select default Pod and Board for this project")
     sp_select.add_argument("--pod", help="pod ID, slug, or name")
@@ -1994,7 +2088,7 @@ def build_parser():
     sp_progress.add_argument("--mission-id", help="missionId (instead of --mission-dir)")
     sp_progress.add_argument("--pod", help="pod ID")
     sp_progress.add_argument("--board", help="board ID")
-    sp_progress.add_argument("--status", choices=["INITIATED", "IN_PROGRESS", "COMPLETED", "FAILED", "ARCHIVED"],
+    sp_progress.add_argument("--status", choices=MISSION_STATUSES,
                              help="new mission status")
     sp_progress.add_argument("--comment", help="progress comment text to post on the mission")
     sp_progress.add_argument("--no-input", action="store_true", help="do not prompt interactively")
@@ -2012,8 +2106,10 @@ def build_parser():
     sp_submit.add_argument("--description", help="override mission shortDescription")
     sp_submit.add_argument("--phase", "--milestone", dest="phase",
                            help="optional phase or milestone subfolder name inside the mission folder")
-    sp_submit.add_argument("--status", choices=["INITIATED", "IN_PROGRESS", "COMPLETED", "FAILED", "ARCHIVED"],
-                           help="explicit mission status to set")
+    sp_submit.add_argument("--status", choices=MISSION_STATUSES,
+                           help="explicit mission status to set (default with mission-report.md: REVIEWING)")
+    sp_submit.add_argument("--allow-pending-actions", action="store_true",
+                           help="mark REVIEWING even when the linked ActionList still has items that are not Done")
     sp_submit.add_argument("--create-mission", action="store_true", help="always create a new mission on the board")
     sp_submit.add_argument("--update-mission", action="store_true", help="update existing mission title/shortDescription")
     sp_submit.add_argument("--skip-plan", action="store_true", help="skip submitting mission plan markdown")

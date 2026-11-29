@@ -30,9 +30,44 @@ class EdgeTransport(ref.MockActionBoardTransport):
     def __init__(self):
         super().__init__()
         self.s3_signs = []
+        self.actionlists = {}
+        self.actions = {}
+
+    def _actionlists(self, query, variables):
+        """In-memory actionlists_* API: lists, items, assignment, status updates."""
+        inp = variables.get("input") or {}
+        ok = lambda root, payload: {"data": {root: {"success": True, "message": "ok", "data": payload}}}  # noqa: E731
+        if "actionlists_createActionList" in query:
+            rec = dict(inp, id="al-%d" % (len(self.actionlists) + 1), _version=1)
+            self.actionlists[rec["id"]] = rec
+            return ok("actionlists_createActionList", rec)
+        if "actionlists_createAction(" in query:
+            rec = dict(inp, id="ai-%d" % (len(self.actions) + 1), _version=1, assignedProfileIds=[])
+            self.actions[rec["id"]] = rec
+            return ok("actionlists_createAction", rec)
+        if "actionlists_assignActionlistItem" in query:
+            assert inp["type"] == "ACTION_ITEM"
+            self.actions[inp["actionListOrItemId"]]["assignedProfileIds"] = inp["assignedProfileIds"]
+            return {"data": {"actionlists_assignActionlistItem": {"success": True, "message": "assigned"}}}
+        if "actionlists_getAction(" in query:
+            return ok("actionlists_getAction", self.actions[variables["id"]])
+        if "actionlists_updateAction" in query:
+            rec = self.actions[inp["id"]]
+            rec.update({k: v for k, v in inp.items() if k != "_version"}, _version=rec["_version"] + 1)
+            return ok("actionlists_updateAction", rec)
+        if "actionlists_getAllActions" in query:
+            items = [a for a in self.actions.values() if a["actionlistID"] == inp["actionlistID"]]
+            return ok("actionlists_getAllActions", {"items": items, "nextToken": None, "totalCount": len(items)})
+        raise AssertionError("unexpected actionlists call: %s" % query)
 
     def __call__(self, req, timeout=30):
         url = req.full_url
+        if req.data and b"actionlists_" in req.data:
+            payload = json.loads(req.data.decode("utf-8"))
+            self.graphql_calls.append({"url": url, "headers": dict(req.header_items()), "query": payload["query"],
+                                       "variables": payload.get("variables") or {}})
+            body = self._actionlists(payload["query"], payload.get("variables") or {})
+            return ref.FakeHTTPResponse(json.dumps(body).encode("utf-8"))
         if url.endswith("/s3/sign"):
             body = json.loads(req.data.decode("utf-8"))
             self.s3_signs.append(body)

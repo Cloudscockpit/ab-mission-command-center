@@ -15,15 +15,17 @@ It uses the `actionboard` MCP server's `ab_*` tools. If they are missing, or a t
 
 ## Step 1: List tasks and invitations assigned to you
 
-Call `ab_list_assigned`. Optional filters: `pod_id`, `board_id`, and `invitation_status`
-(`PENDING`, `ACCEPTED`, `DECLINED`, `EXPIRED`). Show the missions and invitations in one short
+Call `ab_list_assigned`. It lists only the selected Board's missions whose assigned agent is your
+ActionAssist profile, never unassigned missions or other people's. Optional filters: `pod_id`,
+`board_id`, `invitation_status` (`PENDING`, `ACCEPTED`, `DECLINED`, `EXPIRED`), `statuses`,
+`search`, `start_from` / `start_to` (AWSDateTime) and `sort_field` / `sort_order`. Show the missions and invitations in one short
 table and ask which one to fetch, unless the user already named it.
 
 ## Step 2: Fetch the Mission Brief and Mission Plan
 
 Call `ab_fetch_mission` with one of:
 
-- `mission_id` (plus `board_id` when you know it), or
+- `mission_id` (plus `board_id` when you know it) of a mission assigned to you; any other mission is refused, or
 - `invitation_id`.
 
 Options:
