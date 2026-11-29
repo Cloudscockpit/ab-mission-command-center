@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.4.1 — 2026-11-29
 
 ### Fixed
 - `missions`, `assigned`, `fetch`, and the first `submit` of a new mission work again. The
