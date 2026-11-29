@@ -53,7 +53,7 @@ startDate, boardId, userId, profileId, createdAt, updatedAt; the type has NO _ve
   current_user_id(settings, pod_token) -> str   (identity source documented below)
 
 Files
-  list_folders(settings, pod_token, board_id, limit=100, opener=None) -> [folder dict]
+  list_folders(settings, pod_token, board_id, limit=None, opener=None) -> [folder dict] (all pages)
       (id, boardId, folderName, parentFolderId)
   create_folder(settings, pod_token, board_id, name, parent_folder_id=None, opener=None)
       -> folder dict
@@ -369,11 +369,16 @@ def delete_goal(settings, pod_token, board_id, goal_id, opener=None):
 
 # --------------------------------------------------------------------------- Files
 
-def list_folders(settings, pod_token, board_id, limit=100, opener=None):
-    from .operations import QUERY_FOLDERS_BY_BOARD
-    payload = _gql(settings, pod_token, QUERY_FOLDERS_BY_BOARD, {"boardId": board_id, "first": limit},
-                   "filemanager_foldersByBoardIdIndex", opener, allow_empty=True)
-    return (payload or {}).get("items") or []
+def list_folders(settings, pod_token, board_id, limit=None, opener=None):
+    """Every folder on the board (all pages), or the first `limit` when given."""
+    from .api import fetch_board_folders
+    try:
+        folders = fetch_board_folders(settings, pod_token, board_id, opener=opener)
+    except SystemExit as exc:
+        raise RuntimeError("request failed (exit %s); see stderr" % (exc.code,))
+    except RuntimeError as exc:
+        raise RuntimeError(_scrub(exc))
+    return folders if limit is None else folders[:limit]
 
 
 def create_folder(settings, pod_token, board_id, name, parent_folder_id=None, opener=None):

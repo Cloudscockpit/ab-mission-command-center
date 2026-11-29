@@ -1,5 +1,40 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- `missions`, `assigned`, `fetch`, and the first `submit` of a new mission work again. The
+  ActionBoard API now pages `assistprofile_listMissionsByBoard` with
+  `pagination: {limit, nextToken}` and rejects the old `limit` argument, so these commands failed
+  with "Unknown field argument limit". They now follow every page, so they see all of a Board's
+  missions instead of only the first 25.
+- `files folders` and the `submit` folder lookup read every page of the Board's folders. They used
+  to stop at 100, so on a larger Board `submit` could miss the existing `Missions` folder and
+  create a duplicate.
+- An expired session now says why it could not be renewed. The CLI used to discard ActionBoard's
+  refusal and print only "not logged in". It now quotes the server's reason and, for a session
+  that started with Google or LinkedIn sign-in, explains that ActionBoard does not currently
+  renew those, so they last about an hour.
+- `status` no longer reports `logged_in: true` just because a refresh token is stored. It tries
+  one renewal when the access token has expired and adds `session` (`active`, `pod-only`,
+  `expired`, `none`), `access_token_expires_in`, `pod_token_expires_in`, `renewal_error`, and
+  `signed_in_with`. The `ab-login` skill uses these to warn before a session runs out mid-task.
+- `compile_jsonld.py` records a risk with no severity as `unrated` and one with no category as
+  `unspecified`, and prints a warning. It used to fill in `M` and `technical`, which counted
+  unrated risks as Medium. It also reads a `Sev` column and the words Low, Medium, and High.
+
+### Documentation
+- README: a step-by-step "Sign up for ActionBoard" guide (region, account, sign-in, Pod, check),
+  a "What's new in 1.4.1" section, and a correction: Google and LinkedIn sessions do not renew
+  automatically yet.
+- `submit-mission` CLI reference: the `status` fields and the paging behaviour of the listings.
+
+### Known issue (server side)
+- ActionBoard's `auth_refreshToken` refuses refresh tokens from Google and LinkedIn sign-in with
+  "Invalid email or password.", whatever username is sent. The tokens come from the hosted-login
+  app client, which has a client secret, so the CLI cannot renew them with Cognito directly. The
+  fix belongs in the backend.
+
 ## 1.4.0 — 2026-11-26
 
 ### Added

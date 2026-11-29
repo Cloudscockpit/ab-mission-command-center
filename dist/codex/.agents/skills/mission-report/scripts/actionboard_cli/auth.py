@@ -3,6 +3,7 @@ import base64
 import configparser
 import json
 import os
+import re
 import sys
 import time
 
@@ -451,12 +452,87 @@ def get_cached_pod_id_token(settings, pod_id):
     return None
 
 
-def ensure_main_token(settings, interactive=True, opener=None):
+_SECRET_LIKE = re.compile(r"eyJ[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]*){1,4}|(?i:bearer)\s+\S+")
+
+
+def signed_in_with_social(creds):
+    """True when the stored session came from Google or LinkedIn sign-in (the id token's `identities`)."""
+    return bool(decode_jwt_payload((creds or {}).get("id_token")).get("identities"))
+
+
+def renew_main_token(settings, opener=None):
+    """Swap the stored refresh token for a new access token.
+
+    Returns `(access_token, None)` on success, or `(None, reason)` with the server's own refusal
+    message, so a failed renewal is reported instead of surfacing as a bare "not logged in".
+    Network and HTTP failures still exit through `fail()` with their own message.
+    """
     from .operations import MUTATION_REFRESH
-    from .common import fail
     from .api import graphql_request
-    from .common import info
     from .common import save_credentials
+    creds = settings["creds"]
+    refresh_token = creds.get("refresh_token")
+    if not refresh_token:
+        return None, "no saved session"
+    email = os.environ.get("ACTIONBOARD_EMAIL") or creds.get("email")
+    jwt_username = decode_jwt_payload(creds.get("id_token")).get("cognito:username")
+    username_candidates = []
+    for candidate in (email, creds.get("user_id"), jwt_username):
+        if candidate and candidate not in username_candidates:
+            username_candidates.append(candidate)
+    if not username_candidates:
+        return None, "the saved session has no username to renew it with"
+
+    reasons = []
+    for username in username_candidates:
+        try:
+            data = graphql_request(
+                settings["endpoint"],
+                settings["api_key"],
+                MUTATION_REFRESH,
+                {"input": {"refreshToken": refresh_token, "username": username}},
+                opener=opener,
+            )
+        except RuntimeError as exc:
+            reasons.append(str(exc))
+            continue
+        res = data.get("auth_refreshToken") or {}
+        tokens = (res.get("data") or {}).get("tokens") or {}
+        if res.get("success") and tokens.get("accessToken"):
+            creds["access_token"] = tokens["accessToken"]
+            if tokens.get("idToken"):
+                creds["id_token"] = tokens["idToken"]
+            if tokens.get("refreshToken"):
+                creds["refresh_token"] = tokens["refreshToken"]
+            creds["expires_at"] = int(time.time()) + int(tokens.get("expiresIn") or 3600)
+            save_credentials(settings["cred_file"], creds)
+            return creds["access_token"], None
+        reasons.append(res.get("message") or "the renewal response had no access token")
+
+    from .common import _TERMINAL_UNSAFE
+    distinct = []
+    for reason in reasons:
+        # Server text is printed by `status` as well as `fail()`, so strip escapes and secrets here.
+        reason = _TERMINAL_UNSAFE.sub(" ", _SECRET_LIKE.sub("[redacted]", reason)).strip()
+        if reason and reason not in distinct:
+            distinct.append(reason)
+    return None, "; ".join(distinct) or "renewal refused"
+
+
+def session_expired_message(creds, reason):
+    """The error shown when a stored session exists but cannot be renewed."""
+    text = "your ActionBoard session has expired and could not be renewed (ActionBoard said: %s)." % reason
+    if signed_in_with_social(creds):
+        text += (
+            " ActionBoard does not currently renew sessions that started with Google or LinkedIn"
+            " sign-in, so they last about an hour."
+        )
+    return text + " Sign in again with `python submit_mission.py login`."
+
+
+def ensure_main_token(settings, interactive=True, opener=None):
+    from .common import fail
+    from .common import info
     env_token = os.environ.get("ACTIONBOARD_ACCESS_TOKEN")
     if env_token:
         return env_token
@@ -466,39 +542,13 @@ def ensure_main_token(settings, interactive=True, opener=None):
     if access_token and token_is_valid(access_token):
         return access_token
 
-    refresh_token = creds.get("refresh_token")
+    renewal_error = None
+    if creds.get("refresh_token"):
+        token, renewal_error = renew_main_token(settings, opener=opener)
+        if token:
+            return token
+
     email = os.environ.get("ACTIONBOARD_EMAIL") or creds.get("email")
-    jwt_username = decode_jwt_payload(creds.get("id_token")).get("cognito:username")
-    username_candidates = []
-    for candidate in (email, creds.get("user_id"), jwt_username):
-        if candidate and candidate not in username_candidates:
-            username_candidates.append(candidate)
-
-    if refresh_token and username_candidates:
-        for username in username_candidates:
-            try:
-                data = graphql_request(
-                    settings["endpoint"],
-                    settings["api_key"],
-                    MUTATION_REFRESH,
-                    {"input": {"refreshToken": refresh_token, "username": username}},
-                    opener=opener,
-                )
-                res = data.get("auth_refreshToken") or {}
-                if res.get("success"):
-                    tokens = (res.get("data") or {}).get("tokens") or {}
-                    if tokens.get("accessToken"):
-                        creds["access_token"] = tokens["accessToken"]
-                        if tokens.get("idToken"):
-                            creds["id_token"] = tokens["idToken"]
-                        if tokens.get("refreshToken"):
-                            creds["refresh_token"] = tokens["refreshToken"]
-                        creds["expires_at"] = int(time.time()) + int(tokens.get("expiresIn") or 3600)
-                        save_credentials(settings["cred_file"], creds)
-                        return creds["access_token"]
-            except Exception:
-                pass
-
     env_password = os.environ.get("ACTIONBOARD_PASSWORD")
     if email and env_password:
         updated = login_with_credentials(settings, email, env_password, opener=opener)
@@ -509,6 +559,8 @@ def ensure_main_token(settings, interactive=True, opener=None):
         updated = login_with_browser(settings, opener=opener)
         return updated["access_token"]
 
+    if renewal_error:
+        fail(session_expired_message(creds, renewal_error))
     fail(
         "not logged in to ActionBoard. Run `python submit_mission.py login` (opens your browser) "
         "or set ACTIONBOARD_EMAIL and ACTIONBOARD_PASSWORD."

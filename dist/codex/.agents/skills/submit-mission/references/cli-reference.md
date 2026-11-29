@@ -45,6 +45,22 @@ AWS keys are optional. Without them, files upload through presigned URLs from th
 - `--json` for `bd`: `{"success": true, "region", "label", "signup_url", "opened", "next_step": "login"}`.
 - `--json` for `us` (exit 2): `{"success": false, "status": "region_pending", "region", "label", "signup_url"}`.
 
+### Session status (`status`)
+
+`submit_mission.py status [--json]` reports whether the stored session works right now. When the access token has expired and a refresh token is stored, it tries one renewal (`auth_refreshToken`) before answering. With a valid access token it makes no network call.
+
+- `logged_in`: `true` only when `session` is `active` or `pod-only`. A stored refresh token on its own no longer counts.
+- `session`: `active` (the main access token is valid or was just renewed), `pod-only` (direct mode only: the cached Pod token is still valid, so Board commands work until it expires, but `pods` and `boards` do not), `expired` (a session is stored but could not be renewed), or `none`. Through the edge proxy every call also needs the main token, so a valid Pod token alone reports `expired`.
+- `access_token_expires_in` and `pod_token_expires_in`: seconds left, `0` once expired, `null` when unknown.
+- `renewal_error`: the server's own reason when renewal was refused, for example `Invalid email or password.`; empty otherwise.
+- `signed_in_with`: `email` or `google_or_linkedin`. ActionBoard currently refuses to renew Google and LinkedIn sessions, so they last about an hour.
+
+Any command that needs a session and cannot renew it exits 2 with `your ActionBoard session has expired and could not be renewed (ActionBoard said: …)`, instead of a bare "not logged in".
+
+### Listings and paging
+
+`missions`, `assigned`, `fetch` and `submit` read every mission on the Board, following `assistprofile_listMissionsByBoard(pagination: {limit, nextToken})` page by page (the first page sends no `nextToken`). `files folders` and the `submit` folder lookup read every folder page of `filemanager_foldersByBoardIdIndex` (`first` plus `after`). Each listing stops after 50 pages.
+
 ### Board data (`actionlist`, `action`, `goal`, `files`)
 
 Each group takes a verb. All verbs accept `--board <id>` (default: `board_id` from `.actionboard/config.json`), `--pod`, `--no-input` and `--json`. Status values are validated (a bad value exits 2). ActionGraph is not yet supported: the live schema has no API for it.

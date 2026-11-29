@@ -172,5 +172,45 @@ class TestCompileJsonLd(unittest.TestCase):
         self.assertTrue(any("unresolved @id" in e for e in errs))
 
 
+class TestRiskSeverity(unittest.TestCase):
+    PLAN = """# Mission Plan — Severity handling
+
+## Agent Assignments
+
+| ID | Agent | Task | Files Owned | Depends On | Acceptance |
+|---|---|---|---|---|---|
+| A1 | Red Agent | Do it | `a.py` | none | Works |
+
+## Risk Register
+
+%s
+"""
+
+    def risks(self, table):
+        import contextlib
+        import io
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            doc = compile_jsonld.compile_plan(self.PLAN % table, slug="severity-handling", date_str="2026-11-29")
+        nodes = [n for n in doc["@graph"] if n.get("additionalType") == "Risk"]
+        props = [dict((p["name"], p["value"]) for p in n["additionalProperty"]) for n in nodes]
+        return props, err.getvalue()
+
+    def test_missing_severity_is_unrated_not_medium(self):
+        props, err = self.risks("| Risk | Mitigation |\n|---|---|\n| No severity column | Watch it |")
+        self.assertEqual(props[0]["severity"], "unrated")
+        self.assertEqual(props[0]["category"], "unspecified")
+        self.assertIn("WARNING risk 1 has no severity or category", err)
+
+    def test_sev_header_words_and_bold_are_normalised(self):
+        table = ("| Category | Risk | Sev | Mitigation |\n|---|---|---|---|\n"
+                 "| Technical | A | High | x |\n| Scope | B | **M** | y |\n| Data-loss | C | low | z |\n"
+                 "| Integration | D | Critical | w |")
+        props, err = self.risks(table)
+        self.assertEqual([p["severity"] for p in props], ["H", "M", "L", "unrated"])
+        self.assertIn("WARNING risk 4 has no severity", err)
+        self.assertNotIn("risk 1", err)
+
+
 if __name__ == "__main__":
     unittest.main()

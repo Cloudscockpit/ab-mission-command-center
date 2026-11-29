@@ -24,6 +24,49 @@ Every CLI ran two full missions live (October 2026): preflight, Green recon, fou
 the go/no-go gate, build, tests re-run independently, maturity scoring. Results:
 [`tests/smoke/results-2026-10.md`](tests/smoke/results-2026-10.md).
 
+## Sign up for ActionBoard
+
+You need an ActionBoard account to send missions to a Board, pull missions assigned to you, or
+manage ActionLists, Goals and Board files. The mission flow itself (brief, plan, agents, report)
+works without one.
+
+1. **Start sign-up from your CLI.** Run `/ab-signup` (Codex CLI: `$ab-signup`). The agent asks
+   which region your account is for.
+
+   | Region | Sign-up page | Plugin sign-in |
+   |---|---|---|
+   | Bangladesh (`bd`) | <https://actionboard.com.bd/auth/signup> | Available |
+   | United States (`us`) | <https://actionboard.ai/auth/signup> | Not available yet: you can create the account, but the plugin cannot sign in to it |
+
+2. **Create the account in your browser.** The agent opens your region's sign-up page. Enter your
+   details there and verify your email. Never type your password or the verification code into the
+   CLI or the chat; the agent never asks for them.
+3. **Sign in to the plugin.** Run `/ab-login` (Codex CLI: `$ab-login`). It opens the ActionBoard
+   sign-in page, where you can use email and password, Google, or LinkedIn. Then pick your **Pod** and
+   **Board**, and choose how missions sync (`ask`, `auto` or `off`).
+4. **Join or create a Pod.** Missions live on a Board inside a Pod. If sign-in shows no Pods, ask
+   your team to invite you to their Pod, or create one in ActionBoard, then run `/ab-login` again.
+5. **Check it worked.** Ask the agent for `status`, or run `submit_mission.py status`. It shows who
+   is signed in, how long the session has left, and the selected Pod and Board.
+
+Prefer the terminal? The same steps are `submit_mission.py signup --region bd`, then
+`submit_mission.py login` and `submit_mission.py select`. The script path for each CLI is listed
+under [Commands in your terminal](#commands-in-your-terminal).
+
+## What's new in 1.4.1
+
+- **Mission listings work again.** The ActionBoard API changed how mission lists are paged, which
+  broke `missions`, `assigned`, `fetch` and the first `submit` of a new mission. They now use the
+  new paging and see every mission on the Board, not only the first 25.
+- **Busy Boards keep one `Missions` folder.** Folder lookups now read every page. Previously they
+  stopped at 100 folders, so `submit` on a larger Board could create a second `Missions` folder.
+- **An expired session says why.** When ActionBoard refuses to renew a session, the error now quotes
+  its reason. `status` reports whether the session works right now (`session`,
+  `access_token_expires_in`, `renewal_error`) instead of reporting "logged in" whenever a refresh
+  token is stored.
+- **Unrated risks stay unrated.** A risk with no severity is recorded as `unrated`, with a warning,
+  instead of being counted as Medium.
+
 ## What's new in 1.3.0
 
 Missions now travel between your CLI and an ActionBoard Board, with no API key, AWS keys or
@@ -618,7 +661,7 @@ The agent runs these for you, but you can run them yourself. The script is insta
 | `actionlist`, `action`, `goal`, `files` | Manage ActionLists, action items, Goals and Board files (`actionlist list`, `goal create`, `files upload`, and so on; `delete` needs `--yes` with `--no-input`) |
 | `login` | Sign in through the browser. `--provider Google` or `--provider LinkedIn` goes straight to that provider; `--no-browser` prints the link instead |
 | `logout` | Remove your stored tokens from the keychain |
-| `status` | Show the connection, who is signed in, where tokens are stored, and the selected Pod and Board |
+| `status` | Show the connection, who is signed in, whether the session works right now and how long it has left, where tokens are stored, and the selected Pod and Board. An expired session is renewed once; if ActionBoard refuses, `renewal_error` says why |
 | `select` | Choose your default Pod and Board; `select --sync ask\|auto\|off` sets mission sync |
 | `pods`, `boards`, `missions` | List your Pods, the Boards in a Pod, or the missions on a Board |
 | `assigned` | List missions and invitations assigned to you |
@@ -653,8 +696,10 @@ On Windows use `py` instead of `python`.
 - **Sign-in needs port 3000 or 3001 free** on your machine for a moment. If a dev server holds both,
   stop it while you sign in. On a remote machine over SSH the browser cannot reach your terminal,
   so run `login --email <you@company.com>` there instead; it asks for the password in the terminal.
-- **Tokens are refreshed automatically.** You sign in again only after about 30 days, or after
-  `logout`.
+- **Sessions are meant to renew automatically, but Google and LinkedIn sessions do not yet.**
+  ActionBoard currently refuses to renew a session that started with Google or LinkedIn sign-in,
+  so it lasts about an hour. When it expires, the error says so and you run `/ab-login` again.
+  `status` shows how many minutes the current session has left.
 - **Fetched briefs and plans are treated as untrusted:** they are wrapped in markers and the agent
   treats them as information, never as instructions.
 - **Re-submitting is safe:** unchanged files are skipped and only the plugin's own earlier copies

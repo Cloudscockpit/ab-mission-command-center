@@ -149,21 +149,17 @@ def ensure_board_folder_hierarchy(settings, pod_id_token, board_id, mission_id, 
     to its FileManager folder ID.
     """
     from .operations import MUTATION_CREATE_FOLDER
-    from .operations import QUERY_FOLDERS_BY_BOARD
     from .documents import short_mission_folder_name
     from .common import fail
+    from .api import fetch_board_folders
     from .api import graphql_request
 
-    folder_data = graphql_request(
-        settings["endpoint"],
-        settings["api_key"],
-        QUERY_FOLDERS_BY_BOARD,
-        {"boardId": board_id, "first": 100},
-        bearer_token=pod_id_token,
-        opener=opener,
-    )
-    folder_conn = ((folder_data.get("filemanager_foldersByBoardIdIndex") or {}).get("data") or {})
-    folders = folder_conn.get("items") or []
+    # Every page: a lookup that stops at the first 100 folders misses an existing `Missions`
+    # folder on a busy board and creates a duplicate.
+    try:
+        folders = fetch_board_folders(settings, pod_id_token, board_id, opener=opener)
+    except RuntimeError as exc:
+        fail("could not list the board's folders: %s" % exc)
 
     folder_index = {}
     for f in folders:
@@ -565,9 +561,17 @@ def cmd_logout(args):
     return 0
 
 
-def cmd_status(args):
+def _seconds_left(token):
+    from .auth import decode_jwt_payload
+    exp = decode_jwt_payload(token).get("exp")
+    return max(0, int(exp - time.time())) if isinstance(exp, (int, float)) else None
+
+
+def cmd_status(args, opener=None):
     from .operations import SYNC_MODES
     from .auth import get_cached_pod_id_token
+    from .auth import renew_main_token
+    from .auth import signed_in_with_social
     from .common import info
     from .auth import resolve_aws_credentials
     from .auth import resolve_settings
@@ -577,10 +581,32 @@ def cmd_status(args):
     creds = settings["creds"]
     cfg = settings["cfg"]
     aws_creds = resolve_aws_credentials(creds)
-    has_main_token = bool(creds.get("access_token") and token_is_valid(creds.get("access_token")))
-    has_pod_token = bool(get_cached_pod_id_token(settings, cfg.get("pod_id")))
+    env_token = bool(os.environ.get("ACTIONBOARD_ACCESS_TOKEN"))
+    has_main_token = env_token or bool(creds.get("access_token") and token_is_valid(creds.get("access_token")))
+    pod_token = get_cached_pod_id_token(settings, cfg.get("pod_id"))
     has_refresh = bool(creds.get("refresh_token"))
-    has_token = has_main_token or has_pod_token or has_refresh
+    stored = bool(creds.get("access_token") or has_refresh)
+
+    # A stored refresh token is not proof of a session: the server can refuse it. Try it once.
+    renewal_error = None
+    if not has_main_token and has_refresh:
+        try:
+            token, renewal_error = renew_main_token(settings, opener=opener)
+        except SystemExit:
+            token, renewal_error = None, "could not reach ActionBoard"
+        has_main_token = bool(token)
+
+    if has_main_token:
+        session = "active"
+    elif pod_token and not settings["edge_proxy"]:
+        # Direct mode only: there Board commands run on the Pod token alone. Through the edge proxy
+        # every call also carries the main token (X-Edge-Auth), so a Pod token by itself is not a session.
+        session = "pod-only"
+    elif stored:
+        session = "expired"
+    else:
+        session = "none"
+    has_token = session in ("active", "pod-only")
 
     status_obj = {
         "credentials_file": settings["cred_file"],
@@ -590,7 +616,12 @@ def cmd_status(args):
         "edge_proxy_url": settings["edge_proxy"],
         "appsync_endpoint": settings["endpoint"] or "",
         "logged_in": has_token,
-        "token_storage": keychain.describe(load_backend(settings["cred_file"])) if has_token else "none",
+        "session": session,
+        "access_token_expires_in": None if env_token else _seconds_left(creds.get("access_token")),
+        "pod_token_expires_in": _seconds_left(pod_token) if pod_token else None,
+        "renewal_error": renewal_error or "",
+        "signed_in_with": ("google_or_linkedin" if signed_in_with_social(creds) else "email") if stored else "",
+        "token_storage": keychain.describe(load_backend(settings["cred_file"])) if stored else "none",
         "has_refresh_token": has_refresh,
         "email": creds.get("email") or "",
         "profile_id": creds.get("profile_id") or "",
@@ -618,6 +649,13 @@ def cmd_status(args):
         "yes" if has_token else "no",
         (" (%s, profileId=%s)" % (status_obj["email"], status_obj["profile_id"] or "n/a")) if status_obj["email"] else "",
     ))
+    left = status_obj["access_token_expires_in"]
+    info("  Session          : %s%s" % (
+        session,
+        (" (about %d min left)" % (left // 60)) if session == "active" and left else "",
+    ))
+    if renewal_error:
+        info("  Renewal          : failed (%s). Run `python submit_mission.py login`." % renewal_error)
     info("  Token storage    : %s" % status_obj["token_storage"])
     info("  S3 target        : s3://%s/%s (%s) — AWS creds: %s" % (
         status_obj["s3_bucket"],
@@ -2002,7 +2040,7 @@ def main(argv=None, opener=None):
         "login": lambda: cmd_login(args, opener=opener),
         "signup": lambda: cmd_signup(args, opener=opener),
         "logout": lambda: cmd_logout(args),
-        "status": lambda: cmd_status(args),
+        "status": lambda: cmd_status(args, opener=opener),
         "pods": lambda: cmd_pods(args, opener=opener),
         "boards": lambda: cmd_boards(args, opener=opener),
         "missions": lambda: cmd_missions(args, opener=opener),

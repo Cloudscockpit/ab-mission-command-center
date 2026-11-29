@@ -75,6 +75,18 @@ def strip_md_inline(text):
     return t
 
 
+_SEVERITY_WORDS = {"L": "L", "LOW": "L", "M": "M", "MED": "M", "MEDIUM": "M", "H": "H", "HIGH": "H"}
+
+
+def risk_severity(row):
+    """L, M, or H from a risk row's Severity (or Sev) cell; `unrated` when the cell is missing or unknown.
+
+    A missing severity is never filled in as M: that would invent Medium risks the plan never rated.
+    """
+    raw = strip_md_inline(row.get("severity") or row.get("sev") or "").strip("*").strip().upper()
+    return _SEVERITY_WORDS.get(raw, "unrated")
+
+
 def parse_h1(md_text):
     m = re.search(r"^#\s+(.+)$", md_text, re.M)
     if not m:
@@ -374,9 +386,13 @@ def compile_plan(md_text, brief_path=None, slug=None, date_str=None):
     for idx, row in enumerate(risk_rows, start=1):
         rid = "%s:risk:%d" % (mission_id, idx)
         main_refs.append({"@id": rid})
-        cat = strip_md_inline(row.get("category") or "technical").lower()
+        cat = strip_md_inline(row.get("category") or "").lower() or "unspecified"
         risk_desc = strip_md_inline(row.get("risk") or ("Risk %d" % idx))
-        sev = strip_md_inline(row.get("severity") or "M").upper()
+        sev = risk_severity(row)
+        missing = [label for label, absent in (("severity", sev == "unrated"), ("category", cat == "unspecified")) if absent]
+        if missing:
+            sys.stderr.write("compile_jsonld: WARNING risk %d has no %s; recorded as %s\n" % (
+                idx, " or ".join(missing), " and ".join({"severity": "unrated", "category": "unspecified"}[m] for m in missing)))
         mit = strip_md_inline(row.get("mitigation") or "accept and monitor")
         risk_nodes.append({
             "@type": "Thing",

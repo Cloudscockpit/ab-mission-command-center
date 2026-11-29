@@ -8,8 +8,9 @@ description: Log in to ActionBoard from the CLI and select a Pod and Board. Use 
 No ActionBoard account yet? Use the ab-signup skill first, then come back here.
 
 Signs the user in once, then saves the Pod and Board that `submit-mission` and `fetch-mission`
-use. Tokens are cached and renewed automatically, so the user logs in again only when the
-refresh token itself expires.
+use. Tokens are cached and the CLI tries to renew them when they expire. ActionBoard currently
+refuses to renew sessions that started with Google or LinkedIn sign-in, so those last about an
+hour and the user signs in again after that.
 
 All commands use `${CLAUDE_PLUGIN_ROOT}/skills/mission-report/scripts/submit_mission.py` (Python 3.9+,
 standard library only). On Windows use `py` instead of `python`.
@@ -25,8 +26,12 @@ python ${CLAUDE_PLUGIN_ROOT}/skills/mission-report/scripts/submit_mission.py sta
 
 - `connection` is `edge` by default: calls go through the ActionBoard edge proxy and no API key
   or AWS key is needed. Do not ask the user for one.
-- `logged_in` is `true`: skip to Step 3.
-- `logged_in` is `false`: continue with Step 2.
+- `logged_in` is `true`: skip to Step 3. `session` is `active` (or `pod-only` in direct mode).
+  Before a long task, check `access_token_expires_in` (seconds); if it is under about 10 minutes,
+  offer to sign in again now rather than mid-task.
+- `logged_in` is `false`: continue with Step 2. If `renewal_error` is set, the stored session
+  expired and ActionBoard refused to renew it; tell the user that in one line (quote
+  `renewal_error`), then sign in again.
 
 ## Step 2 — Log in through the browser
 
