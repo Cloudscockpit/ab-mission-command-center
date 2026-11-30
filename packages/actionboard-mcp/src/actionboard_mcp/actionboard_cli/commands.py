@@ -1891,7 +1891,22 @@ def cmd_submit(args, opener=None):
             info("Updated mission status to %s." % target_status)
             status_set = target_status
         except Exception as exc:
-            warn("could not update mission status to %s: %s" % (target_status, exc))
+            if target_status == "REVIEWING":
+                try:
+                    graphql_request(
+                        settings["endpoint"],
+                        settings["api_key"],
+                        MUTATION_UPDATE_MISSION_STATUS,
+                        {"input": {"boardId": board_id, "missionId": mission_id, "status": "COMPLETED"}},
+                        bearer_token=pod_id_token,
+                        opener=opener,
+                    )
+                    info("Updated mission status to COMPLETED (fallback: REVIEWING not supported by backend).")
+                    status_set = "COMPLETED"
+                except Exception as fallback_exc:
+                    warn("could not update mission status to REVIEWING (%s) or COMPLETED (%s)" % (exc, fallback_exc))
+            else:
+                warn("could not update mission status to %s: %s" % (target_status, exc))
 
     save_link()
 

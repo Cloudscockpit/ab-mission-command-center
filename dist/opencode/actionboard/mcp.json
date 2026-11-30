@@ -10,7 +10,7 @@
       "command": [
         "uvx",
         "--from",
-        "actionboard-mcp==0.1.1",
+        "actionboard-mcp==0.1.2",
         "actionboard-mcp"
       ],
       "enabled": true

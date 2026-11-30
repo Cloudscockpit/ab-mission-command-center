@@ -16,7 +16,7 @@ CONTEXT7_URL = "https://mcp.context7.com/mcp"
 # not a clone; the server works in the client's project folder. Pin it here, in one place: a release tag
 # ("git+https://github.com/Cloudscockpit/ab-mission-command-center@v1.4.0#subdirectory=packages/actionboard-mcp")
 # or PyPI ("actionboard-mcp==0.1.0").
-ACTIONBOARD_MCP_SOURCE = "actionboard-mcp==0.1.1"
+ACTIONBOARD_MCP_SOURCE = "actionboard-mcp==0.1.2"
 ACTIONBOARD_MCP_ARGS = ["--from", ACTIONBOARD_MCP_SOURCE, "actionboard-mcp"]
 MCP_SERVERS = ("context7", "actionboard")
 

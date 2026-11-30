@@ -266,3 +266,22 @@ def test_create_actionlist_initial_status_done_and_readonly_annotations(logged_i
         assert anns[name] is not None and anns[name].read_only_hint is True
     assert anns["ab_submit_mission"].read_only_hint is False
     assert anns["ab_submit_mission"].destructive_hint is False
+
+
+def test_submit_falls_back_to_completed_when_reviewing_rejected(logged_in, mission_dir, monkeypatch):
+    import urllib.request
+    select()
+    real_urlopen = logged_in
+
+    def reject_reviewing(req, timeout=30):
+        body = (req.data or b"").decode("utf-8", errors="ignore")
+        if "assistprofile_updateMissionStatus" in body and '"REVIEWING"' in body:
+            return ref.FakeHTTPResponse(
+                json.dumps({"errors": [{"message": 'Invalid enum value: expected "COMPLETED", received "REVIEWING"'}]}).encode()
+            )
+        return real_urlopen(req, timeout)
+
+    monkeypatch.setattr(urllib.request, "urlopen", reject_reviewing)
+    result = data(call("ab_submit_mission", mission_dir=mission_dir))
+    assert result["status"] == "COMPLETED"
+    assert status_updates(logged_in)[-1] == "COMPLETED"
