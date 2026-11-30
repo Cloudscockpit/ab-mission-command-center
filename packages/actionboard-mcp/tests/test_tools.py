@@ -9,9 +9,9 @@ import pytest
 
 from conftest import MISSION_DIR, call, data, ref
 
-ALL_TOOLS = {"ab_auth_status", "ab_login", "ab_logout", "ab_list_pods", "ab_list_boards", "ab_select_board",
-             "ab_list_assigned", "ab_fetch_mission", "ab_submit_mission", "ab_post_progress",
-             "ab_create_mission_actionlist", "ab_update_action_item", "ab_get_action_items"}
+ALL_TOOLS = {"ab_auth_status", "ab_login", "ab_list_pods", "ab_list_boards", "ab_select_board",
+             "ab_list_assigned", "ab_fetch_mission", "ab_submit_mission",
+             "ab_create_mission_actionlist", "ab_update_action_item"}
 
 # Each tool that talks to ActionBoard, with arguments that would otherwise succeed.
 NEEDS_AUTH = [
@@ -21,7 +21,6 @@ NEEDS_AUTH = [
     ("ab_list_assigned", {}),
     ("ab_fetch_mission", {"invitation_id": "inv-boss-888"}),
     ("ab_submit_mission", {"mission_dir": MISSION_DIR}),
-    ("ab_post_progress", {"mission_id": "mission-uuid-1001", "comment": "hi"}),
 ]
 
 
@@ -80,7 +79,8 @@ def test_login_tool_has_no_password_parameter():
 
 
 def test_logout_clears_tokens(logged_in):
-    assert data(call("ab_logout"))["logged_in"] is False
+    from actionboard_mcp import core
+    assert core.logout()["logged_in"] is False
     saved = json.loads((Path.home() / ".actionboard" / "credentials.json").read_text())
     assert not {"access_token", "id_token", "refresh_token", "pod_tokens"} & set(saved)
     assert saved["email"] == "browser@actionboard.ai"  # non-secret settings stay
@@ -196,17 +196,19 @@ def test_submit_without_any_mission_folder_fails_cleanly(logged_in):
 
 
 def test_post_progress(logged_in, mission_dir):
+    from actionboard_mcp import core
     select()
     data(call("ab_submit_mission", mission_dir=mission_dir, skip_s3=True))
-    result = data(call("ab_post_progress", mission_dir=mission_dir, comment="Red Agent: wave 1 done"))
+    result = core.post_progress(mission_dir=mission_dir, comment="Red Agent: wave 1 done")
     assert result["mission_id"] == "mission-uuid-1001" and result["status"] == "IN_PROGRESS"
     assert result["comment_id"]
     assert logged_in.comments[-1]["text"] == "Red Agent: wave 1 done"
 
 
 def test_post_progress_for_unlinked_folder_fails_cleanly(logged_in, mission_dir):
-    result = call("ab_post_progress", mission_dir=mission_dir)
-    assert result.is_error and "not on a board yet" in result.content[0].text
+    from actionboard_mcp import core
+    with pytest.raises(core.ActionBoardError, match="not on a board yet"):
+        core.post_progress(mission_dir=mission_dir)
 
 
 def test_graphql_error_becomes_tool_error(logged_in, monkeypatch):
@@ -232,7 +234,6 @@ def test_network_failure_becomes_tool_error(logged_in, monkeypatch):
     ("ab_select_board", {"pod_id": "pod-alpha-1", "board_id": "board-eng-42"}),
     ("ab_fetch_mission", {"invitation_id": "inv-boss-888"}),
     ("ab_submit_mission", {"dry_run": True}),
-    ("ab_post_progress", {"mission_id": "mission-uuid-1001", "comment": "x"}),
 ], ids=lambda v: v if isinstance(v, str) else "")
 def test_project_tools_refuse_home_as_project(logged_in, monkeypatch, name, args):
     monkeypatch.chdir(Path.home())

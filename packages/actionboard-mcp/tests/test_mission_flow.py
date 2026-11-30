@@ -166,7 +166,8 @@ def test_actionlist_five_items_done_then_reviewing(logged_in, mission_dir):
                             title=item["title"], status="Done", item_type="SWE", tags=["api"]))
         assert updated["status"] == "Done"
 
-    listing = data(call("ab_get_action_items"))
+    from actionboard_mcp import core
+    listing = core.get_action_items()
     assert listing == {"actionlist_id": created["actionlist_id"], "total": 5, "done_count": 5, "all_done": True,
                        "items": listing["items"]}
 
@@ -195,7 +196,9 @@ def test_actionlist_input_errors(logged_in):
     assert call("ab_create_mission_actionlist", board_id=None, title="Plan", items=["x"], item_type="Chef").is_error
     assert call("ab_update_action_item", action_item_id="ai-1", actionlist_id="al-1", title="x", status="Finished",
                 item_type="SWE").is_error
-    assert call("ab_get_action_items").is_error  # nothing linked yet
+    from actionboard_mcp import core
+    with pytest.raises(core.ActionBoardError):
+        core.get_action_items()  # nothing linked yet
 
 
 def test_update_refuses_an_item_from_another_actionlist(logged_in):

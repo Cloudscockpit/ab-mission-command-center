@@ -14,17 +14,14 @@ The backend lives in `actionboard_mcp/actionboard_cli/`. It handles browser sign
 |---|---|
 | `ab_auth_status` | Login state, token store, active Pod/Board and sync mode. It never returns tokens. |
 | `ab_login(provider?)` | Opens the ActionBoard sign-in page in your browser and blocks until you finish (up to 5 min). It never takes a password. |
-| `ab_logout` | Removes stored tokens. |
 | `ab_list_pods` | Lists your Pods. |
 | `ab_list_boards(pod_id)` | Lists Boards in a Pod (exchanges a Pod token on first use). |
 | `ab_select_board(pod_id, board_id, sync?)` | Saves the active Pod/Board (and `ask`/`auto`/`off` sync) to `.actionboard/config.json`. |
 | `ab_list_assigned(pod_id?, board_id?, invitation_status?, statuses?, search?, ...)` | Lists only the Board's missions assigned to your ActionAssist profile (`assignedAgentProfileId`), plus your invitations. |
 | `ab_fetch_mission(...)` | Writes one of your assigned missions' brief, plan and attachments to `docs/missions/<date>-<slug>/` and returns paths, not contents. |
 | `ab_submit_mission(...)` | Uploads a mission folder (needs an ActionAssist Profile; without one nothing is uploaded). Unchanged files are skipped. With `mission-report.md` the mission goes to `REVIEWING` once every linked action item is `Done`. `dry_run` previews the upload. |
-| `ab_post_progress(...)` | Sets a linked mission's status and/or posts a comment. |
 | `ab_create_mission_actionlist(board_id, title, items, mission_id?)` | Creates 1 ActionList with an ActionItem per plan step, each assigned to you, and links it in `.actionboard/config.json`. |
 | `ab_update_action_item(action_item_id, actionlist_id, title, status, item_type, board_id?, tags?)` | Updates an ActionItem, for example to `Done`. |
-| `ab_get_action_items(actionlist_id?)` | Lists the ActionList's items with `total`, `done_count` and `all_done`. |
 
 Mission files go to the mission's own board folder. Set `ACTIONBOARD_MISSIONS_FOLDER_HIERARCHY=1` in
 the server's environment to file them under `Missions/<mission-name>/` instead (`phase` applies only then).

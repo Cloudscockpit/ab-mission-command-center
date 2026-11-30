@@ -63,5 +63,5 @@ Call `ab_select_board` with `pod_id`, `board_id`, and `sync`. It writes the sele
 
 - Never commit `.actionboard/credentials.json` or `~/.actionboard/credentials.json`.
 - Tokens are kept in the OS keychain when one exists; `ab_auth_status` shows where (`token_store`).
-  `ab_logout` removes them.
+  Run `ab logout` in a terminal to remove them.
 - The tools never return tokens. Never print a token or a password.

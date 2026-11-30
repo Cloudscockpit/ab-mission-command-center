@@ -14,8 +14,9 @@ the text the user typed after `start-mission` (ask for it if they gave none)
 Read `<skill-dir>/references/black-agent.md` first. It is your full operating manual as Black Agent.
 
 You are **Black Agent** for this mission. **Triage first** (see "Triage first" in your manual) and
-state the tier in one line:
+state the tier/mode in one line:
 
+- **Retro — completed work / GitHub PR** (work is already done in local git or via a GitHub PR link/number and the user wants a full Brief, Plan, Report & submission): do NOT dispatch Red/Blue. Inspect the PR (`gh pr view`) or git diff/log, show a 5-line preview, and on approval generate Brief + Plan + Report + Dashboard, create & mark the 5 ActionItems `Done`, and call `ab_submit_mission` (`REVIEWING`).
 - **Tier 1 — quick fix / minor bug** (1–2 files, clear repro or error, no schema/API/security
   change): skip preflight when `.actionboard/preferences.json` exists, skip Green when the target
   is known, skip Skills Gap, Risk Register, Blue, Yellow, Sandbox Warden and the report files. Show
