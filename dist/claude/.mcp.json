@@ -8,7 +8,7 @@
       "command": "uvx",
       "args": [
         "--from",
-        "actionboard-mcp==0.1.0",
+        "actionboard-mcp==0.1.1",
         "actionboard-mcp"
       ]
     }

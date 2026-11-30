@@ -219,3 +219,50 @@ def test_ab_cli_actionlist_commands(logged_in, capsys):
     capsys.readouterr()
     assert cli.main(["action-items"]) == 0
     assert json.loads(capsys.readouterr().out)["all_done"] is True
+
+
+def test_list_missions_omits_unset_optional_args_from_query(logged_in, mission_dir):
+    select()
+    data(call("ab_submit_mission", mission_dir=mission_dir))
+    list_reqs = [c for c in logged_in.graphql_calls if "assistprofile_listMissionsByBoard" in c["query"]]
+    assert list_reqs
+    for req in list_reqs:
+        # When filter/search/sort are not passed in variables, they must not appear in the query signature either.
+        for name in ("filter", "search", "sort"):
+            if name not in req["variables"]:
+                assert ("$%s" % name) not in req["query"]
+                assert ("%s: $%s" % (name, name)) not in req["query"]
+
+
+def test_submit_reports_includes_mission_file_type(logged_in, mission_dir):
+    select()
+    data(call("ab_submit_mission", mission_dir=mission_dir))
+    submits = [c for c in logged_in.graphql_calls if "assistprofile_submitReports" in c["query"]]
+    assert submits
+    reports = submits[-1]["variables"]["input"]["reports"]
+    by_name = {r["fileName"]: r.get("missionFileType") for r in reports}
+    assert by_name["mission-brief.md"] == "BRIEF"
+    assert by_name["mission-plan.md"] == "PLAN"
+    assert by_name["mission-report.md"] == "REPORT"
+    assert all(v in {"PLAN", "BRIEF", "AUDIT", "PROPOSAL", "REPORT", "OTHER"} for v in by_name.values())
+
+
+def test_create_actionlist_initial_status_done_and_readonly_annotations(logged_in):
+    import anyio
+    from mcp.client import Client
+    from actionboard_mcp import server
+
+    select()
+    created = data(call("ab_create_mission_actionlist", board_id="board-eng-42", title="Retro",
+                        items=PLAN_ITEMS, initial_status="Done"))
+    assert all(i["status"] == "Done" for i in created["items"])
+
+    async def get_tools():
+        async with Client(server.mcp) as client:
+            return {t.name: t.annotations for t in (await client.list_tools()).tools}
+
+    anns = anyio.run(get_tools)
+    for name in ("ab_auth_status", "ab_list_pods", "ab_list_boards", "ab_list_assigned"):
+        assert anns[name] is not None and anns[name].read_only_hint is True
+    assert anns["ab_submit_mission"].read_only_hint is False
+    assert anns["ab_submit_mission"].destructive_hint is False

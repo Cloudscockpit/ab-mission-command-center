@@ -247,16 +247,18 @@ def _item(a):
             "tags": a.get("tags") or [], "assigned_profile_ids": a.get("assignedProfileIds") or []}
 
 
-def create_mission_actionlist(board_id, title, items, mission_id=None, item_type="SWE", tags=None):
+def create_mission_actionlist(board_id, title, items, mission_id=None, item_type="SWE", tags=None,
+                              initial_status="Todo"):
     """1 ActionList plus one ActionItem per entry in `items`, each assigned to your ActionAssist profile.
 
     Saves actionlist_id and action_item_ids in .actionboard/config.json, so ab_submit_mission can check
-    them before it marks the mission REVIEWING.
+    them before it marks the mission REVIEWING. Pass initial_status="Done" for already-completed work.
     """
     items = [str(i).strip() for i in (items or []) if str(i).strip()]
     if not title or not items:
         raise ActionBoardError("pass a title and at least one item")
     _choice(item_type, ACTION_TYPES, "item_type")
+    _choice(initial_status, ACTION_STATUSES, "initial_status")
     _project_root()
 
     def create():
@@ -273,7 +275,7 @@ def create_mission_actionlist(board_id, title, items, mission_id=None, item_type
         created = []
         for text in items:
             action = _services(lambda: pod_services.create_action(settings, pod_token, board, actionlist["id"], {
-                "ActionItem": text, "ActionStatus": "Todo", "Type": item_type, "tags": list(tags or []),
+                "ActionItem": text, "ActionStatus": initial_status, "Type": item_type, "tags": list(tags or []),
                 "startDate": start}))
             pod_services.assign_action(settings, pod_token, action["id"], [profile_id])
             action["assignedProfileIds"] = [profile_id]

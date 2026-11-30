@@ -9,6 +9,7 @@ from typing import List, Literal, Optional
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.types import ToolAnnotations
 
 from . import core
 
@@ -32,26 +33,36 @@ ActionType = Literal["SWE", "Robotics", "Product Manager", "NGO", "Legal", "Mark
                      "Finance", "Admin", "Support", "Other"]
 
 
-def _tool(fn):
-    """Register fn as a tool whose failures come back as clean MCP tool errors."""
-    @functools.wraps(fn)
-    def wrapper(*args, **kwargs):
-        try:
-            return fn(*args, **kwargs)
-        except core.ActionBoardError as exc:
-            raise ToolError(str(exc)) from None
-        except (Exception, SystemExit) as exc:  # a crash or exit must never take the server down or leak details
-            raise ToolError("ActionBoard tool failed unexpectedly (%s)" % type(exc).__name__) from None
-    return mcp.tool()(wrapper)
+def _tool(fn=None, *, read_only=False, idempotent=False, destructive=False):
+    """Register fn as a tool with MCP permission hints and clean MCP tool errors."""
+    annotations = ToolAnnotations(
+        read_only_hint=read_only,
+        destructive_hint=destructive,
+        idempotent_hint=idempotent,
+        open_world_hint=True,
+    )
+
+    def decorate(func):
+        @functools.wraps(func)
+        def wrapper(*args, **kwargs):
+            try:
+                return func(*args, **kwargs)
+            except core.ActionBoardError as exc:
+                raise ToolError(str(exc)) from None
+            except (Exception, SystemExit) as exc:  # a crash or exit must never take the server down or leak details
+                raise ToolError("ActionBoard tool failed unexpectedly (%s)" % type(exc).__name__) from None
+        return mcp.tool(annotations=annotations)(wrapper)
+
+    return decorate(fn) if fn is not None else decorate
 
 
-@_tool
+@_tool(read_only=True, idempotent=True)
 def ab_auth_status() -> dict:
     """Show whether you are logged in to ActionBoard and which Pod/Board this project uses. Never returns tokens."""
     return core.auth_status()
 
 
-@_tool
+@_tool(idempotent=True)
 def ab_login(provider: Optional[Literal["Google", "LinkedIn"]] = None) -> dict:
     """Sign in through the ActionBoard page in the user's browser and store tokens in the OS keychain.
 
@@ -60,25 +71,25 @@ def ab_login(provider: Optional[Literal["Google", "LinkedIn"]] = None) -> dict:
     return core.login(provider=provider)
 
 
-@_tool
+@_tool(read_only=True, idempotent=True)
 def ab_list_pods() -> dict:
     """List the ActionBoard Pods you belong to."""
     return core.list_pods()
 
 
-@_tool
+@_tool(read_only=True, idempotent=True)
 def ab_list_boards(pod_id: str) -> dict:
     """List the Boards in a Pod (exchanges a Pod token on first use)."""
     return core.list_boards(pod_id)
 
 
-@_tool
+@_tool(idempotent=True)
 def ab_select_board(pod_id: str, board_id: str, sync: Optional[Literal["ask", "auto", "off"]] = None) -> dict:
     """Save the active Pod and Board (and optional mission sync mode) to .actionboard/config.json."""
     return core.select_board(pod_id, board_id, sync=sync)
 
 
-@_tool
+@_tool(read_only=True, idempotent=True)
 def ab_list_assigned(
     pod_id: Optional[str] = None,
     board_id: Optional[str] = None,
@@ -100,7 +111,7 @@ def ab_list_assigned(
                               sort_field=sort_field, sort_order=sort_order)
 
 
-@_tool
+@_tool(idempotent=True)
 def ab_fetch_mission(
     mission_id: Optional[str] = None,
     invitation_id: Optional[str] = None,
@@ -124,7 +135,7 @@ def ab_fetch_mission(
                               search=search)
 
 
-@_tool
+@_tool(idempotent=True)
 def ab_submit_mission(
     mission_dir: Optional[str] = None,
     pod_id: Optional[str] = None,
@@ -160,18 +171,19 @@ def ab_create_mission_actionlist(
     mission_id: Optional[str] = None,
     item_type: ActionType = "SWE",
     tags: Optional[List[str]] = None,
+    initial_status: ActionStatus = "Todo",
 ) -> dict:
     """Create 1 ActionList with one ActionItem per entry in items (the Mission Plan's steps, 5 by default).
 
-    Each item starts as Todo and is assigned to your ActionAssist profile. The ActionList and item ids are
-    saved in .actionboard/config.json so ab_submit_mission checks them before marking the mission REVIEWING.
-    board_id defaults to the selected Board.
+    Each item starts as initial_status (default Todo; pass Done for already-completed/retro work) and is
+    assigned to your ActionAssist profile. The ActionList and item ids are saved in .actionboard/config.json
+    so ab_submit_mission checks them before marking the mission REVIEWING. board_id defaults to the selected Board.
     """
     return core.create_mission_actionlist(board_id, title, items, mission_id=mission_id, item_type=item_type,
-                                          tags=tags)
+                                          tags=tags, initial_status=initial_status)
 
 
-@_tool
+@_tool(idempotent=True)
 def ab_update_action_item(
     action_item_id: str,
     actionlist_id: str,

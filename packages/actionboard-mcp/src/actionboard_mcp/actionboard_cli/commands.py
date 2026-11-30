@@ -1775,6 +1775,20 @@ def cmd_submit(args, opener=None):
                     info("Uploaded %s -> %s" % (f.get("relPath") or f["fileName"], s3_meta["s3_uri"]))
 
             rel_key = f.get("relPath") or f["fileName"]
+            fname_low = f["fileName"].lower()
+            ftags_low = {str(t).lower() for t in (f.get("tags") or [])}
+            if "brief" in fname_low or "brief" in ftags_low:
+                m_file_type = "BRIEF"
+            elif "plan" in fname_low or "plan" in ftags_low:
+                m_file_type = "PLAN"
+            elif "metrics" in fname_low or "audit" in fname_low or "audit" in ftags_low:
+                m_file_type = "AUDIT"
+            elif "proposal" in fname_low or "proposal" in ftags_low:
+                m_file_type = "PROPOSAL"
+            elif "report" in fname_low or "report" in ftags_low:
+                m_file_type = "REPORT"
+            else:
+                m_file_type = "OTHER"
             reports_input.append({
                 "fileName": f["fileName"],
                 "subfolders": list(f.get("subfolders") or []),
@@ -1791,6 +1805,7 @@ def cmd_submit(args, opener=None):
                 },
                 "note": f["note"],
                 "tags": f["tags"] + [mission_id, CLI_FILE_TAG, "sha256:%s" % hashes[rel_key]],
+                "missionFileType": m_file_type,
             })
 
         # Nothing changed means no upload and no registration, but stale copies are still cleaned up.

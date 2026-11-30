@@ -623,6 +623,7 @@ mutation Assistprofile_submitReports($input: Assistprofile_SubmitReportsInput!) 
       url
       note
       tags
+      missionFileType
       createdAt
       updatedAt
     }

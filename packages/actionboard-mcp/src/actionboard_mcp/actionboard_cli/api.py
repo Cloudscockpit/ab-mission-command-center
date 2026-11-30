@@ -198,9 +198,32 @@ def fetch_missions_by_board(settings, pod_id_token, board_id, limit=None, opener
     """Return the board's missions, following `nextToken` until `limit` missions or the last page.
 
     The server takes `pagination: {limit, nextToken}`; the first page omits `nextToken`, because
-    a null token is not the same as no token. `limit=None` returns every mission.
+    a null token is not the same as no token. Optional `filter`, `search`, and `sort` arguments
+    are omitted from both the query signature and variables when unset so AppSync does not pass
+    explicit nulls to Zod validation. `limit=None` returns every mission.
     """
     from .operations import QUERY_LIST_MISSIONS_BY_BOARD
+    selection = QUERY_LIST_MISSIONS_BY_BOARD.split("assistprofile_listMissionsByBoard", 1)[1]
+    selection = selection[selection.index("{"):]
+    var_defs = ["$boardId: ID!", "$pagination: Assistprofile_PaginationInput"]
+    arg_list = ["boardId: $boardId", "pagination: $pagination"]
+    opt_vars = {}
+    if mission_filter:
+        var_defs.append("$filter: Assistprofile_MissionFilterInput")
+        arg_list.append("filter: $filter")
+        opt_vars["filter"] = mission_filter
+    if search:
+        var_defs.append("$search: String")
+        arg_list.append("search: $search")
+        opt_vars["search"] = search
+    if sort:
+        var_defs.append("$sort: Assistprofile_MissionSortInput")
+        arg_list.append("sort: $sort")
+        opt_vars["sort"] = sort
+    query = "query Assistprofile_listMissionsByBoard(%s) {\n  assistprofile_listMissionsByBoard(%s) %s" % (
+        ", ".join(var_defs), ", ".join(arg_list), selection
+    )
+
     missions, next_token = [], None
     for _ in range(_PAGE_CAP):
         want = page_size if limit is None else min(page_size, limit - len(missions))
@@ -209,12 +232,13 @@ def fetch_missions_by_board(settings, pod_id_token, board_id, limit=None, opener
         pagination = {"limit": want}
         if next_token:
             pagination["nextToken"] = next_token
+        variables = {"boardId": board_id, "pagination": pagination}
+        variables.update(opt_vars)
         data = graphql_request(
             settings["endpoint"],
             settings["api_key"],
-            QUERY_LIST_MISSIONS_BY_BOARD,
-            dict({"boardId": board_id, "pagination": pagination},
-                 **{k: v for k, v in (("filter", mission_filter), ("search", search), ("sort", sort)) if v}),
+            query,
+            variables,
             bearer_token=pod_id_token,
             opener=opener,
         )
