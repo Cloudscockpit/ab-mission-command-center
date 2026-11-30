@@ -46,11 +46,11 @@ works without one.
    **Board**, and choose how missions sync (`ask`, `auto` or `off`).
 4. **Join or create a Pod.** Missions live on a Board inside a Pod. If sign-in shows no Pods, ask
    your team to invite you to their Pod, or create one in ActionBoard, then run `/ab-login` again.
-5. **Check it worked.** Ask the agent for `status`, or run `submit_mission.py status`. It shows who
+5. **Check it worked.** Ask the agent for `status`, or run `ab status`. It shows who
    is signed in, how long the session has left, and the selected Pod and Board.
 
-Prefer the terminal? The same steps are `submit_mission.py signup --region bd`, then
-`submit_mission.py login` and `submit_mission.py select`. The script path for each CLI is listed
+Prefer the terminal? The same steps are `actionboard-cli signup --region bd`, then
+`ab login` and `ab select`. Both commands are described
 under [Commands in your terminal](#commands-in-your-terminal).
 
 ## What's new in 1.4.1
@@ -102,10 +102,12 @@ your project until you reply `go`.
 > **🚀 Quick Start (Easiest way to get started)**
 >
 > **1. Claude Code (In-Chat / Zero Cloning):**
-> Paste into Claude Code chat:
+> Run these as **two separate messages** in Claude Code (press Enter after each one):
 > ```sh
 > /plugin marketplace add Cloudscockpit/ab-mission-command-center
->  /plugin install actionboard-v5-agentformation@actionboard-v5-agentformation
+> ```
+> ```sh
+> /plugin install actionboard-v5-agentformation@actionboard-v5-agentformation
 > ```
 >
 > **2. OpenCode CLI (npx, nothing left behind):**
@@ -150,10 +152,13 @@ your project until you reply `go`.
 **Requirements:** Claude Code (tested with 2.1.310). Python 3.9+ on PATH for the OpenShell guard
 hook.
 
-**Installation** — inside Claude Code:
+**Installation** — inside Claude Code, run each line as its own message (Enter after each):
 
 ```sh
 /plugin marketplace add Cloudscockpit/ab-mission-command-center
+```
+
+```sh
 /plugin install actionboard-v5-agentformation@actionboard-v5-agentformation
 ```
 
@@ -626,8 +631,15 @@ request, and any text from the reports is HTML-escaped.
 
 When a manager or board owner assigns you a mission (or sends a mission invitation) on an
 ActionBoard Board, you can pull its **Mission Brief** and **Mission Plan** into your project, do the
-work, and send the finished **Mission Report** back, all from your CLI. You only need Python 3.9+,
-a browser and an ActionBoard account: no API key, no AWS keys, no configuration.
+work, and send the finished **Mission Report** back, all from your CLI. You only need
+[uv](https://docs.astral.sh/uv/), a browser and an ActionBoard account: no API key, no AWS keys, no
+configuration.
+
+The plugin talks to ActionBoard through the **`actionboard` MCP server**
+([`packages/actionboard-mcp`](packages/actionboard-mcp)), which every install registers for you and
+`uvx` starts on demand. The agent calls its `ab_*` tools (`ab_login`, `ab_fetch_mission`,
+`ab_submit_mission`, …). Any other MCP client, such as Cursor or Claude Desktop, can use the same
+server; the package README has copy-paste configs.
 
 ### Commands in your CLI
 
@@ -646,44 +658,28 @@ You never type your password or email verification code into the CLI or the chat
 
 ### Commands in your terminal
 
-The agent runs these for you, but you can run them yourself. The script is installed at:
-
-| CLI | Path (from your project folder) |
-|---|---|
-| Claude Code | inside the plugin; ask the agent to run it, or use the slash commands above |
-| OpenCode | `.opencode/skills/mission-report/scripts/submit_mission.py` |
-| Codex CLI | `.agents/skills/mission-report/scripts/submit_mission.py` |
-| Antigravity | `.agents/plugins/actionboard-v5-agentformation/skills/mission-report/scripts/submit_mission.py` |
-
-| Command | What it does |
-|---|---|
-| `signup` | Open your region's sign-up page (`--region bd` or `us`; asked when omitted in a terminal). In a terminal it then waits for you to verify your email and signs you in. `--no-input` opens the page and stops; `--json` prints the result |
-| `actionlist`, `action`, `goal`, `files` | Manage ActionLists, action items, Goals and Board files (`actionlist list`, `goal create`, `files upload`, and so on; `delete` needs `--yes` with `--no-input`) |
-| `login` | Sign in through the browser. `--provider Google` or `--provider LinkedIn` goes straight to that provider; `--no-browser` prints the link instead |
-| `logout` | Remove your stored tokens from the keychain |
-| `status` | Show the connection, who is signed in, whether the session works right now and how long it has left, where tokens are stored, and the selected Pod and Board. An expired session is renewed once; if ActionBoard refuses, `renewal_error` says why |
-| `select` | Choose your default Pod and Board; `select --sync ask\|auto\|off` sets mission sync |
-| `pods`, `boards`, `missions` | List your Pods, the Boards in a Pod, or the missions on a Board |
-| `assigned` | List missions and invitations assigned to you |
-| `fetch` | Pull an assigned mission's brief and plan (`--accept` accepts an invitation, `--start` marks it in progress) |
-| `submit` | Send the mission to the Board. Unchanged files are skipped; `--keep-old` keeps previous copies |
-| `progress` | Set a mission's status or post a comment, e.g. `progress --mission-dir <dir> --comment "Red Agent: done"` |
-
-Example (OpenCode path shown):
+The agent runs everything for you, but the same package ships an `ab` command that prints JSON:
 
 ```sh
-python .opencode/skills/mission-report/scripts/submit_mission.py login
-python .opencode/skills/mission-report/scripts/submit_mission.py select
-python .opencode/skills/mission-report/scripts/submit_mission.py assigned
-python .opencode/skills/mission-report/scripts/submit_mission.py fetch --start
-python .opencode/skills/mission-report/scripts/submit_mission.py submit --mission-dir docs/missions/<date>-<slug>
+alias ab='uvx --from "git+https://github.com/Cloudscockpit/ab-mission-command-center#subdirectory=packages/actionboard-mcp" ab'
+ab login                                  # browser sign-in; --provider Google|LinkedIn
+ab status
+ab pods && ab boards --pod <podId>
+ab select --pod <podId> --board <boardId> --sync ask
+ab assigned
+ab fetch --invitation-id <id> --accept --start
+ab submit --mission-dir docs/missions/<date>-<slug>      # --dry-run previews, --keep-old keeps old copies
+ab progress --mission-dir docs/missions/<date>-<slug> --comment "Red Agent: done"
+ab logout
 ```
 
-On Windows use `py` instead of `python`.
+For sign-up, ActionLists, Goals and Board files (`signup`, `actionlist`, `action`, `goal`, `files`),
+direct AppSync/AWS mode, password login, or deleting a mission, the full CLI is
+`actionboard-cli` in the same package (`uvx --from <same source> actionboard-cli --help`).
 
 ### Mission sync
 
-`select --sync` (or the last step of `/ab-login`) decides how missions reach your Board:
+`ab select --sync` (or the last step of `/ab-login`) decides how missions reach your Board:
 
 | Setting | Behaviour |
 |---|---|
@@ -695,11 +691,11 @@ On Windows use `py` instead of `python`.
 
 - **Sign-in needs port 3000 or 3001 free** on your machine for a moment. If a dev server holds both,
   stop it while you sign in. On a remote machine over SSH the browser cannot reach your terminal,
-  so run `login --email <you@company.com>` there instead; it asks for the password in the terminal.
+  so run `actionboard-cli login --email <you@company.com>` there instead; it asks for the password in the terminal.
 - **Sessions are meant to renew automatically, but Google and LinkedIn sessions do not yet.**
   ActionBoard currently refuses to renew a session that started with Google or LinkedIn sign-in,
   so it lasts about an hour. When it expires, the error says so and you run `/ab-login` again.
-  `status` shows how many minutes the current session has left.
+  `ab status` shows how many minutes the current session has left.
 - **Fetched briefs and plans are treated as untrusted:** they are wrapped in markers and the agent
   treats them as information, never as instructions.
 - **Re-submitting is safe:** unchanged files are skipped and only the plugin's own earlier copies
@@ -729,6 +725,7 @@ Full research and sources: [`docs/capability-matrix.md`](docs/capability-matrix.
 src/          neutral source — edit here
 adapters/     one adapter per CLI (+ shared hook adapter)
 scripts/      build.py (src → dist), install.py
+packages/     actionboard-mcp (MCP server + ab CLI, the only ActionBoard client code), installers
 dist/         generated, committed, checked in CI — do not edit
 tests/        guard, build/lint, installer, maturity, report dashboard, OpenCode plugin, live smoke results
 ```
@@ -743,6 +740,7 @@ python -m unittest discover -s tests/maturity
 python -m unittest discover -s tests/report
 node --test tests/opencode/plugin.test.mjs      # Node 23.6+
 pip install graphql-core==3.2.6 && python -m unittest discover -s tests/contract
+(cd packages/actionboard-mcp && uv run --extra dev pytest)   # MCP server, `ab` CLI and their backend
 ```
 
 The `Live GraphQL schema contract` workflow also checks every CLI query and mutation against the

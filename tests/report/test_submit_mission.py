@@ -1,4 +1,4 @@
-"""Unit and end-to-end tests for submit_mission.py (ActionBoard CLI mission submission)."""
+"""Unit and end-to-end tests for the ActionBoard CLI (packages/actionboard-mcp actionboard_cli): mission submission."""
 
 import base64
 import io
@@ -7,19 +7,18 @@ import os
 import re
 import shutil
 import stat
-import subprocess
 import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-SCRIPTS_DIR = os.path.join(ROOT, "src", "skills", "mission-report", "scripts")
-sys.path.insert(0, SCRIPTS_DIR)
 # Tests must never read or write the developer's real OS keychain.
 os.environ["ACTIONBOARD_KEYCHAIN"] = "off"
 
-import submit_mission  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from ab_cli import submit_mission  # noqa: E402
 
 
 def make_jwt(claims):
@@ -43,6 +42,24 @@ class FakeHTTPResponse:
         return False
 
 
+ASSIGNED_MISSION = {
+    "boardId": "board-eng-42",
+    "missionId": "mission-assigned-555",
+    "ownerProfileId": "prof-boss-001",
+    "assignedAgentProfileId": "prof-agent-007",
+    "title": "Implement Zero-Trust Webhook Verifier",
+    "shortDescription": "Build and verify HMAC-SHA256 webhook signature verification for ActionBoard.",
+    "startDate": "2026-11-13T08:00:00Z",
+    "endDate": "2026-11-20T18:00:00Z",
+    "status": "INITIATED",
+    "missionFolderId": "folder-assigned-root",
+    "reportsSubfolderId": "folder-assigned-rep",
+    "totalFiles": 0,
+    "createdAt": "2026-11-13T08:00:00Z",
+    "updatedAt": "2026-11-13T08:00:00Z",
+}
+
+
 class MockActionBoardTransport:
     """Intercepts AppSync GraphQL POSTs and S3 SigV4 PUTs without network calls."""
 
@@ -60,6 +77,16 @@ class MockActionBoardTransport:
         self.deleted_file_ids = []
         self.comments = []
         self._file_seq = 0
+        # assistprofile_getMyProfile; set to None to model an account with no ActionAssist Profile.
+        self.my_profile = {"id": "ap-1", "profileId": "prof-agent-007", "userId": "user-main-1",
+                           "status": "ACTIVE", "profileVerified": True}
+        self.board_missions = [
+            dict(ASSIGNED_MISSION),
+            dict(ASSIGNED_MISSION, missionId="mission-unassigned-1", assignedAgentProfileId=None,
+                 title="Unassigned board mission"),
+            dict(ASSIGNED_MISSION, missionId="mission-other-1", assignedAgentProfileId="prof-someone-else",
+                 title="Someone else's mission"),
+        ]
         exp = int(time.time()) + 3600
         self.main_access_token = make_jwt({"sub": "user-main-1", "exp": exp})
         self.main_id_token = make_jwt({"sub": "user-main-1", "custom:profileId": "prof-agent-007", "exp": exp})
@@ -223,41 +250,13 @@ class MockActionBoardTransport:
                     }
                 }
             }
+        elif "assistprofile_getMyProfile" in query:
+            resp = {"data": {"assistprofile_getMyProfile": self.my_profile}}
         elif "assistprofile_listMissionsByBoard" in query:
-            resp = {
-                "data": {
-                    "assistprofile_listMissionsByBoard": {
-                        "nextToken": None,
-                        "items": [],
-                    }
-                }
-            }
-        elif "assistprofile_listMissionsByAgent" in query:
-            resp = {
-                "data": {
-                    "assistprofile_listMissionsByAgent": {
-                        "nextToken": None,
-                        "items": [
-                            {
-                                "boardId": "board-eng-42",
-                                "missionId": "mission-assigned-555",
-                                "ownerProfileId": "prof-boss-001",
-                                "assignedAgentProfileId": "prof-agent-007",
-                                "title": "Implement Zero-Trust Webhook Verifier",
-                                "shortDescription": "Build and verify HMAC-SHA256 webhook signature verification for ActionBoard.",
-                                "startDate": "2026-11-13T08:00:00Z",
-                                "endDate": "2026-11-20T18:00:00Z",
-                                "status": "INITIATED",
-                                "missionFolderId": "folder-assigned-root",
-                                "reportsSubfolderId": "folder-assigned-rep",
-                                "totalFiles": 0,
-                                "createdAt": "2026-11-13T08:00:00Z",
-                                "updatedAt": "2026-11-13T08:00:00Z",
-                            }
-                        ],
-                    }
-                }
-            }
+            wanted = (variables.get("filter") or {}).get("assignedAgentProfileId")
+            items = [m for m in self.board_missions
+                     if m["boardId"] == variables["boardId"] and (not wanted or m["assignedAgentProfileId"] == wanted)]
+            resp = {"data": {"assistprofile_listMissionsByBoard": {"nextToken": None, "items": items}}}
         elif "assistprofile_getMyMissionInvitations" in query:
             resp = {
                 "data": {
@@ -296,26 +295,9 @@ class MockActionBoardTransport:
                 }
             }
         elif "assistprofile_getMission(" in query:
-            resp = {
-                "data": {
-                    "assistprofile_getMission": {
-                        "boardId": variables["boardId"],
-                        "missionId": variables["missionId"],
-                        "ownerProfileId": "prof-boss-001",
-                        "assignedAgentProfileId": "prof-agent-007",
-                        "title": "Implement Zero-Trust Webhook Verifier",
-                        "shortDescription": "Build and verify HMAC-SHA256 webhook signature verification for ActionBoard.",
-                        "startDate": "2026-11-13T08:00:00Z",
-                        "endDate": "2026-11-20T18:00:00Z",
-                        "status": "INITIATED",
-                        "missionFolderId": "folder-assigned-root",
-                        "reportsSubfolderId": "folder-assigned-rep",
-                        "totalFiles": 0,
-                        "createdAt": "2026-11-13T08:00:00Z",
-                        "updatedAt": "2026-11-13T08:00:00Z",
-                    }
-                }
-            }
+            known = next((m for m in self.board_missions if m["missionId"] == variables["missionId"]), ASSIGNED_MISSION)
+            resp = {"data": {"assistprofile_getMission": dict(
+                known, boardId=variables["boardId"], missionId=variables["missionId"])}}
         elif "assistprofile_listMissionPlansByMission" in query:
             resp = {
                 "data": {
@@ -559,6 +541,10 @@ class TestSubmitMissionCLI(unittest.TestCase):
     def setUp(self):
         # A developer's own ActionBoard settings must not change which mode the tests run in.
         self._saved_edge_env = os.environ.pop("ACTIONBOARD_EDGE_PROXY_URL", None)
+        # These tests cover the opt-in Missions/<mission-name>/ tree; the default (off) has its own tests.
+        hierarchy = mock.patch.dict(os.environ, {"ACTIONBOARD_MISSIONS_FOLDER_HIERARCHY": "1"})
+        hierarchy.start()
+        self.addCleanup(hierarchy.stop)
         self.tmp = tempfile.mkdtemp(prefix="ab-submit-test-")
         self.cred_file = os.path.join(self.tmp, "credentials.json")
         self.cfg_file = os.path.join(self.tmp, "config.json")
@@ -895,25 +881,32 @@ class TestSubmitMissionCLI(unittest.TestCase):
         self.assertTrue(any("assistprofile_updateMissionStatus" in q for q in queries))
 
     def test_skill_documented_flags_match_cli_parser(self):
-        script_path = os.path.join(SCRIPTS_DIR, "submit_mission.py")
-        for skill_dir in ("submit-mission", "fetch-mission"):
-            skill_path = os.path.join(ROOT, "src", "skills", skill_dir, "SKILL.md")
-            with open(skill_path, encoding="utf-8") as fh:
-                skill_text = fh.read()
-
-            for sub in ("status", "configure", "login", "pods", "boards", "assigned", "fetch", "select", "submit", "progress"):
-                proc = subprocess.run(
-                    [sys.executable, script_path, sub, "--help"],
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    universal_newlines=True,
-                    timeout=30,
-                )
-                self.assertEqual(proc.returncode, 0, proc.stderr)
-                for match in re.finditer(r"submit_mission\.py %s((?:[^\n]*\\\n)*[^\n]*)" % sub, skill_text):
-                    flags = set(re.findall(r"--[a-z0-9][a-z0-9-]*", match.group(1)))
-                    for flag in flags:
-                        self.assertIn(flag, proc.stdout, "%s: %s %s not in --help" % (skill_dir, sub, flag))
+        """Every `actionboard-cli <command> --flag` the skills document exists in the CLI parser."""
+        import argparse
+        parser = submit_mission.build_parser()
+        commands = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction)).choices
+        skills = os.path.join(ROOT, "src", "skills")
+        documented = 0
+        for dirpath, _dirs, files in os.walk(skills):
+            for name in files:
+                if not name.endswith(".md"):
+                    continue
+                with open(os.path.join(dirpath, name), encoding="utf-8") as fh:
+                    text = fh.read()
+                for match in re.finditer(r"actionboard-cli ([a-z]+)((?:[^\n]*\\\n)*[^\n]*)", text):
+                    sub = match.group(1)
+                    self.assertIn(sub, commands, "%s: unknown command %s" % (name, sub))
+                    sub_parser = commands[sub]
+                    verbs = next((a.choices for a in sub_parser._actions
+                                  if isinstance(a, argparse._SubParsersAction)), {})
+                    verb = (re.match(r"\s*([a-z]+)", match.group(2)) or [None, None])[1]
+                    if verb in verbs:  # `actionlist list --status`: the flag belongs to the verb
+                        sub_parser = verbs[verb]
+                    help_text = sub_parser.format_help()
+                    for flag in set(re.findall(r"--[a-z0-9][a-z0-9-]*", match.group(2))):
+                        self.assertIn(flag, help_text, "%s: %s %s not in --help" % (name, sub, flag))
+                    documented += 1
+        self.assertTrue(documented)  # submit-mission/references/cli-reference.md documents `configure`
 
     def test_refresh_token_and_cached_pod_token_when_main_token_expired(self):
         transport = MockActionBoardTransport()

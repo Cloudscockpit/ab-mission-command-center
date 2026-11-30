@@ -11,13 +11,12 @@ import webbrowser
 from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import MagicMock, patch
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-                                "src", "skills", "mission-report", "scripts"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 os.environ["ACTIONBOARD_KEYCHAIN"] = "off"
 
-import submit_mission  # noqa: E402
-from actionboard_cli import commands  # noqa: E402
-from actionboard_cli.auth import SignupRegionPending, open_signup_page, signup_url  # noqa: E402
+from ab_cli import submit_mission  # noqa: E402
+from actionboard_mcp.actionboard_cli import commands  # noqa: E402
+from actionboard_mcp.actionboard_cli.auth import SignupRegionPending, open_signup_page, signup_url  # noqa: E402
 
 BD_URL = "https://actionboard.com.bd/auth/signup"
 US_URL = "https://actionboard.ai/auth/signup"
@@ -112,10 +111,10 @@ class CmdSignupBase(unittest.TestCase):
         pods_mock = MagicMock(return_value=pods if pods is not None else [{"id": "p"}])
         code = None
         with patch("sys.stdin.isatty", return_value=isatty), patch("builtins.input", input_mock), \
-                patch("actionboard_cli.auth.resolve_settings", return_value=settings), \
-                patch("actionboard_cli.auth.fetch_my_pods", pods_mock), \
-                patch("actionboard_cli.auth.ensure_main_token", return_value="tok"), \
-                patch("actionboard_cli.auth.token_is_valid", return_value=token_valid), \
+                patch("actionboard_mcp.actionboard_cli.auth.resolve_settings", return_value=settings), \
+                patch("actionboard_mcp.actionboard_cli.auth.fetch_my_pods", pods_mock), \
+                patch("actionboard_mcp.actionboard_cli.auth.ensure_main_token", return_value="tok"), \
+                patch("actionboard_mcp.actionboard_cli.auth.token_is_valid", return_value=token_valid), \
                 redirect_stdout(out), redirect_stderr(err):
             try:
                 code = commands.cmd_signup(args, opener=object(), browser_open=browser)
@@ -178,7 +177,7 @@ class CmdSignupNoInputTests(CmdSignupBase):
     def test_no_input_plain_text_prints_login_hint_and_never_logs_in(self):
         code, out, _, _, _, _ = self.run_signup(["--region", "bd", "--no-input"], isatty=True)
         self.assertEqual(code, 0)
-        self.assertIn("submit_mission.py login", out)
+        self.assertIn("actionboard-cli login", out)
         self.assertIn("never in a chat", out)
         self.login.assert_not_called()
 
@@ -300,7 +299,7 @@ class LoginRefactorTests(unittest.TestCase):
             "login", "--credentials-file", os.path.join(tmp, "c.json"), "--config", os.path.join(tmp, "cfg.json"),
             "--no-browser", "--timeout", "7", "--provider", "Google"])
         opener = object()
-        with patch("actionboard_cli.auth.login_with_browser", return_value={"email": "a@example.com"}) as lwb, \
+        with patch("actionboard_mcp.actionboard_cli.auth.login_with_browser", return_value={"email": "a@example.com"}) as lwb, \
                 redirect_stdout(io.StringIO()):
             self.assertEqual(commands.cmd_login(args, opener=opener), 0)
         _, kwargs = lwb.call_args

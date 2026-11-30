@@ -15,10 +15,10 @@ from unittest.mock import patch
 os.environ["ACTIONBOARD_KEYCHAIN"] = "off"
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-sys.path.insert(0, os.path.join(ROOT, "src", "skills", "mission-report", "scripts"))
+sys.path.insert(0, os.path.join(ROOT, "packages", "actionboard-mcp", "src"))
 
-from actionboard_cli import api, auth, commands, pod_services  # noqa: E402
-from actionboard_cli.common import save_credentials  # noqa: E402
+from actionboard_mcp.actionboard_cli import api, auth, commands, pod_services  # noqa: E402
+from actionboard_mcp.actionboard_cli.common import save_credentials  # noqa: E402
 
 SETTINGS = {"endpoint": "https://edge.example/graphql", "api_key": None, "edge_proxy": "https://edge.example"}
 
@@ -196,7 +196,7 @@ class SessionRenewalTests(unittest.TestCase):
         message = stderr.getvalue()
         self.assertIn("could not be renewed (ActionBoard said: Invalid email or password.)", message)
         self.assertIn("Google or LinkedIn", message)
-        self.assertIn("submit_mission.py login", message)
+        self.assertIn("actionboard-cli login", message)
         self.assertNotIn("refresh-secret-value", message)
 
     def test_email_sign_in_gets_no_social_note(self):

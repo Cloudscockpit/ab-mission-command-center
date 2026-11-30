@@ -7,8 +7,9 @@ description: Create, read, update, and delete ActionLists and action items on an
 
 An ActionList is a titled list on a board; action items are the entries inside it.
 
-All commands use `{{skills_root}}/mission-report/scripts/submit_mission.py` (Python 3.9+, standard
-library only). On Windows use `py` instead of `python`. The Pod and Board come from the project
+All commands run `actionboard-cli` from the `actionboard-mcp` package (the same package as the
+`actionboard` MCP server). It needs [uv](https://docs.astral.sh/uv/); below, `actionboard-cli` is short for
+`uvx --from "git+https://github.com/Cloudscockpit/ab-mission-command-center#subdirectory=packages/actionboard-mcp" actionboard-cli`. The Pod and Board come from the project
 config (`.actionboard/config.json`); pass `--board <id>` to override. Add `--no-input --json` when
 you run commands, because an agent session cannot prompt.
 
@@ -26,23 +27,23 @@ first.
 ## ActionLists
 
 ```sh
-python {{skills_root}}/mission-report/scripts/submit_mission.py actionlist list --no-input --json [--status S] [--limit N] [--next-token T]
-python {{skills_root}}/mission-report/scripts/submit_mission.py actionlist show <id> --no-input --json
-python {{skills_root}}/mission-report/scripts/submit_mission.py actionlist create --title "TEXT" --no-input --json [--status S] [--context TEXT] [--notes TEXT] [--tags a,b] [--important] [--urgent] [--due ISO] [--start ISO]
-python {{skills_root}}/mission-report/scripts/submit_mission.py actionlist update <id> --no-input --json [same optional fields, plus --title]
-python {{skills_root}}/mission-report/scripts/submit_mission.py actionlist status <id> <STATUS> --no-input --json
-python {{skills_root}}/mission-report/scripts/submit_mission.py actionlist delete <id> --no-input --json [--yes]
+actionboard-cli actionlist list --no-input --json [--status S] [--limit N] [--next-token T]
+actionboard-cli actionlist show <id> --no-input --json
+actionboard-cli actionlist create --title "TEXT" --no-input --json [--status S] [--context TEXT] [--notes TEXT] [--tags a,b] [--important] [--urgent] [--due ISO] [--start ISO]
+actionboard-cli actionlist update <id> --no-input --json [same optional fields, plus --title]
+actionboard-cli actionlist status <id> <STATUS> --no-input --json
+actionboard-cli actionlist delete <id> --no-input --json [--yes]
 ```
 
 ## Action items
 
 ```sh
-python {{skills_root}}/mission-report/scripts/submit_mission.py action list --list <listId> --no-input --json [--status S ...]
-python {{skills_root}}/mission-report/scripts/submit_mission.py action get <id> --no-input --json
-python {{skills_root}}/mission-report/scripts/submit_mission.py action create --list <listId> --item "TEXT" --no-input --json [--status S] [--prompt TEXT] [--notes TEXT] [--tags a,b] [--important] [--urgent] [--due ISO] [--start ISO]
-python {{skills_root}}/mission-report/scripts/submit_mission.py action update <id> --no-input --json [same optional fields, plus --item]
-python {{skills_root}}/mission-report/scripts/submit_mission.py action status <id> <STATUS> --no-input --json
-python {{skills_root}}/mission-report/scripts/submit_mission.py action delete <id> --no-input --json [--yes]
+actionboard-cli action list --list <listId> --no-input --json [--status S ...]
+actionboard-cli action get <id> --no-input --json
+actionboard-cli action create --list <listId> --item "TEXT" --no-input --json [--status S] [--prompt TEXT] [--notes TEXT] [--tags a,b] [--important] [--urgent] [--due ISO] [--start ISO]
+actionboard-cli action update <id> --no-input --json [same optional fields, plus --item]
+actionboard-cli action status <id> <STATUS> --no-input --json
+actionboard-cli action delete <id> --no-input --json [--yes]
 ```
 
 Status values: `New`, `Todo`, `Active`, `In_Progress`, `Done`, `AutoActionAiAgent`,

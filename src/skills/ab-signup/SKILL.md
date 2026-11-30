@@ -8,16 +8,17 @@ description: Create an ActionBoard account from the CLI, then sign in. Use for "
 Helps someone with no ActionBoard account pick a region, create the account in the browser, and
 then sign in to the plugin through the existing login.
 
-All commands use `{{skills_root}}/mission-report/scripts/submit_mission.py` (Python 3.9+,
-standard library only). On Windows use `py` instead of `python`.
+All commands run `actionboard-cli` from the `actionboard-mcp` package (the same package as the
+`actionboard` MCP server). It needs [uv](https://docs.astral.sh/uv/); below, `actionboard-cli` is short for
+`uvx --from "git+https://github.com/Cloudscockpit/ab-mission-command-center#subdirectory=packages/actionboard-mcp" actionboard-cli`.
 
-You run inside an agent session with no interactive terminal, so the script cannot prompt.
+You run inside an agent session with no interactive terminal, so the CLI cannot prompt.
 Ask the user in the conversation and pass their answers as flags, exactly as below.
 
 ## Step 1 — Check the current state
 
 ```sh
-python {{skills_root}}/mission-report/scripts/submit_mission.py status --json
+actionboard-cli status --json
 ```
 
 If `logged_in` is `true`, say which `email` is signed in and ask whether they still want a new
@@ -31,7 +32,7 @@ not available yet)?"
 ## Step 3 — Open the sign-up page
 
 ```sh
-python {{skills_root}}/mission-report/scripts/submit_mission.py signup --region <bd|us> --no-input --json
+actionboard-cli signup --region <bd|us> --no-input --json
 ```
 
 - `us` returns `"status": "region_pending"` and exits non-zero. Opening nothing is expected. Give
