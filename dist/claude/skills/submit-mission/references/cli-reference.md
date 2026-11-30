@@ -74,4 +74,4 @@ Each group takes a verb. All verbs accept `--board <id>` (default: `board_id` fr
 - Deletes print the target first. Interactive runs ask y/N; with `--no-input` and no `--yes` the command exits non-zero and changes nothing.
 - Server text is stripped of control characters before it is printed. `create` and `upload` are not idempotent.
 
-For CI login without a browser, set `ACTIONBOARD_EMAIL` and `ACTIONBOARD_PASSWORD`. `ab_logout` (or `ab logout`) clears stored tokens.
+For CI login without a browser, set `ACTIONBOARD_EMAIL` and `ACTIONBOARD_PASSWORD`. Run `ab logout` to clear stored tokens.

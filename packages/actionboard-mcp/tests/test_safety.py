@@ -17,14 +17,12 @@ from conftest import MISSION_DIR, REPO, call, data, ref
 FAILING_CALLS = [
     ("ab_auth_status", {}),
     ("ab_login", {}),
-    ("ab_logout", {}),
     ("ab_list_pods", {}),
     ("ab_list_boards", {"pod_id": "pod-alpha-1"}),
     ("ab_select_board", {"pod_id": "pod-alpha-1", "board_id": "board-eng-42"}),
     ("ab_list_assigned", {}),
     ("ab_fetch_mission", {"invitation_id": "inv-boss-888"}),
     ("ab_submit_mission", {"mission_dir": MISSION_DIR}),
-    ("ab_post_progress", {"mission_id": "mission-uuid-1001", "comment": "x"}),
 ]
 
 
@@ -60,8 +58,8 @@ def test_failing_tools_never_exit_or_write_stdout(transport, mission_dir, monkey
             failed.append(name)
     assert exits == []
     assert capfd.readouterr().out == ""
-    # Status and logout work offline; every other tool reports a clean error.
-    assert set(failed) == {n for n, _ in FAILING_CALLS} - {"ab_auth_status", "ab_logout"}
+    # Status works offline; every other tool reports a clean error.
+    assert set(failed) == {n for n, _ in FAILING_CALLS} - {"ab_auth_status"}
 
 
 def test_successful_tools_never_write_stdout_or_exit(logged_in, mission_dir, capfd, exits):
@@ -69,7 +67,6 @@ def test_successful_tools_never_write_stdout_or_exit(logged_in, mission_dir, cap
     data(call("ab_select_board", pod_id="pod-alpha-1", board_id="board-eng-42"))
     data(call("ab_fetch_mission", invitation_id="inv-boss-888"))
     data(call("ab_submit_mission", mission_dir=mission_dir))
-    data(call("ab_post_progress", mission_dir=mission_dir, comment="ok"))
     assert exits == []
     assert capfd.readouterr().out == ""
 
@@ -79,7 +76,7 @@ def test_tokens_never_appear_in_any_tool_output(logged_in, mission_dir):
         call("ab_auth_status"), call("ab_list_pods"), call("ab_list_boards", pod_id="pod-alpha-1"),
         call("ab_select_board", pod_id="pod-alpha-1", board_id="board-eng-42"), call("ab_list_assigned"),
         call("ab_fetch_mission", invitation_id="inv-boss-888"), call("ab_submit_mission", mission_dir=mission_dir),
-        call("ab_post_progress", mission_dir=mission_dir, comment="ok"), call("ab_login"), call("ab_logout"),
+        call("ab_login"),
     ]
     stored = json.loads((Path.home() / ".actionboard" / "credentials.json").read_text())
     assert stored["email"]  # tokens were really stored and used during the run

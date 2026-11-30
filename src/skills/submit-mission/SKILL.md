@@ -41,13 +41,10 @@ server's environment. Re-submitting is idempotent: `skipped_files` lists unchang
 integration uploaded are ever replaced; files people uploaded in the app are never touched.
 Report `uploaded_files`, `skipped_files` and `status` to the user in one or two lines.
 
-## Step 3: Live progress (optional)
-
-Call `ab_post_progress` with `mission_dir` (or `mission_id`), a `status` (default `IN_PROGRESS`),
-and/or a one-line `comment`. Never put secrets, tokens, or file contents in a comment.
+## Step 3: Sync settings (optional)
 
 To change how missions sync, call `ab_select_board` with the current `pod_id`, `board_id` and
-`sync` (`ask`, `auto` or `off`).
+`sync` (`ask`, `auto` or `off`). For manual progress comments from a terminal, use `ab progress`.
 
 Direct AppSync/AWS mode setup and the full control-plane flow: `{{skill_dir}}/references/cli-reference.md`.
 
