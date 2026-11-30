@@ -10,7 +10,7 @@
       "command": [
         "uvx",
         "--from",
-        "git+https://github.com/Cloudscockpit/ab-mission-command-center#subdirectory=packages/actionboard-mcp",
+        "actionboard-mcp==0.1.0",
         "actionboard-mcp"
       ],
       "enabled": true

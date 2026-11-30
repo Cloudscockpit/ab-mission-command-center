@@ -16,3 +16,5 @@ packages/installer-py/build/
 *.egg-info/
 .venv/
 packages/actionboard-mcp/uv.lock
+packages/actionboard-mcp/dist/
+packages/actionboard-mcp/build/
