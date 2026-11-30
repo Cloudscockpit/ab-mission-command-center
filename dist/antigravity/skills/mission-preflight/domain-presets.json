@@ -1,0 +1,183 @@
+{
+  "version": "1.0",
+  "max_skills": 2,
+  "storage_scope": "project-local",
+  "project_skill_dirs": {
+    "claude": ".claude/skills",
+    "codex": ".agents/skills",
+    "antigravity": ".agents/skills",
+    "opencode": ".opencode/skills"
+  },
+  "domains": [
+    {
+      "id": "backend",
+      "label": "Backend Engineering",
+      "signals": ["pyproject.toml", "requirements.txt", "go.mod", "Cargo.toml", "pom.xml", "prisma/schema.prisma", "api", "server", "database", "graphql", "rest"],
+      "skills": [
+        {
+          "name": "backend-architecture",
+          "purpose": "Stack-matched API contracts, data modeling, deep modules, and minimal boilerplate",
+          "focus": ["API design", "schema & migrations", "clean service boundaries", "error handling"]
+        },
+        {
+          "name": "backend-security-perf",
+          "purpose": "Auth/RBAC checks, query/N+1 optimization, caching, and safe external I/O",
+          "focus": ["input validation", "auth boundaries", "query performance", "observability"]
+        }
+      ]
+    },
+    {
+      "id": "frontend",
+      "label": "Frontend Engineering",
+      "signals": ["next.config", "vite.config", "tailwind.config", "src/components", "react", "vue", "svelte", "ui", "frontend", "dashboard"],
+      "skills": [
+        {
+          "name": "frontend-ui-craft",
+          "purpose": "Component architecture, design-system restraint, visual hierarchy, and anti-slop UI",
+          "focus": ["design tokens", "responsive layout", "state coverage", "clean components"]
+        },
+        {
+          "name": "frontend-perf-a11y",
+          "purpose": "Rendering performance, bundle hygiene, keyboard navigation, and WCAG contrast",
+          "focus": ["Core Web Vitals", "memoization & lazy loading", "ARIA & keyboard", "contrast"]
+        }
+      ]
+    },
+    {
+      "id": "mobile",
+      "label": "Mobile Engineering",
+      "signals": ["pubspec.yaml", "app.json", "android/", "ios/", "Package.swift", "flutter", "react-native", "swift", "kotlin", "mobile"],
+      "skills": [
+        {
+          "name": "mobile-ux-architecture",
+          "purpose": "Platform-native navigation (HIG/Material), responsive layouts, and clean state",
+          "focus": ["navigation & gestures", "safe areas & tap targets", "state management", "platform conventions"]
+        },
+        {
+          "name": "mobile-offline-perf",
+          "purpose": "Offline caching, frame-rate smoothness, memory hygiene, and release readiness",
+          "focus": ["offline sync", "startup & scroll perf", "permissions & keychain", "store builds"]
+        }
+      ]
+    },
+    {
+      "id": "cloud-devops",
+      "label": "Cloud & DevOps",
+      "signals": ["Dockerfile", "docker-compose", "terraform", "cdk.json", "serverless.yml", ".github/workflows", "k8s/", "aws", "kubernetes", "ci/cd"],
+      "skills": [
+        {
+          "name": "cloud-iac-security",
+          "purpose": "Least-privilege IAM, hardened containers/IaC, secrets boundaries, and drift safety",
+          "focus": ["IAM least privilege", "container hardening", "secrets management", "safe rollouts"]
+        },
+        {
+          "name": "cloud-cost-reliability",
+          "purpose": "CI/CD reliability, observability, right-sizing, and rollback runbooks",
+          "focus": ["cost optimization", "health checks & alarms", "zero-downtime deploy", "rollback plans"]
+        }
+      ]
+    },
+    {
+      "id": "video-editing",
+      "label": "Video Editing & Production",
+      "signals": ["remotion.config", "ffmpeg", "video", "editing", "reel", "storyboard", "captions", "motion"],
+      "skills": [
+        {
+          "name": "video-script-storyboard",
+          "purpose": "Hook-first scripting, scene pacing, shot lists, and retention-focused storyboards",
+          "focus": ["hook & structure", "scene timing", "visual cues", "captions & CTA"]
+        },
+        {
+          "name": "video-render-qa",
+          "purpose": "Remotion/FFmpeg composition, aspect-ratio exports, audio loudness, and visual QA",
+          "focus": ["composition pipelines", "export presets", "audio sync", "frame QA"]
+        }
+      ]
+    },
+    {
+      "id": "sales-marketing",
+      "label": "Sales & Marketing",
+      "signals": ["campaign", "marketing", "sales", "outreach", "landing", "seo", "crm", "funnel", "gtm", "copywriting"],
+      "skills": [
+        {
+          "name": "conversion-copy-positioning",
+          "purpose": "ICP-sharp messaging, landing page copy, outreach sequences, and anti-fluff tone",
+          "focus": ["value proposition", "headline & CTA hierarchy", "cold/warm outreach", "objection handling"]
+        },
+        {
+          "name": "growth-seo-analytics",
+          "purpose": "Funnel instrumentation, keyword/SEO structure, campaign briefs, and KPI tracking",
+          "focus": ["SEO structure", "funnel metrics", "A/B test hypotheses", "campaign reporting"]
+        }
+      ]
+    },
+    {
+      "id": "ngo",
+      "label": "NGO & Nonprofit Operations",
+      "signals": ["grant", "donor", "ngo", "nonprofit", "impact", "beneficiary", "proposal", "fundraising", "field-report"],
+      "skills": [
+        {
+          "name": "ngo-grants-impact",
+          "purpose": "Grant proposals, logical frameworks (LogFrame), budgets, and measurable impact reports",
+          "focus": ["theory of change", "grant compliance", "KPI/outcome tables", "budget narratives"]
+        },
+        {
+          "name": "ngo-donor-governance",
+          "purpose": "Donor updates, stakeholder communication, safeguarding, and audit-ready records",
+          "focus": ["donor reporting", "transparency & ethics", "field documentation", "stakeholder briefs"]
+        }
+      ]
+    },
+    {
+      "id": "content-creation",
+      "label": "Content Creation & Editorial",
+      "signals": ["blog", "newsletter", "content", "editorial", "social", "post", "thread", "youtube", "podcast"],
+      "skills": [
+        {
+          "name": "editorial-voice-craft",
+          "purpose": "Human, non-generic writing, strong outlines, narrative clarity, and fact grounding",
+          "focus": ["outline & thesis", "anti-AI-slop prose", "voice consistency", "evidence & examples"]
+        },
+        {
+          "name": "content-distribution-seo",
+          "purpose": "Multi-channel repurposing, content calendars, metadata/SEO, and audience hooks",
+          "focus": ["repurposing matrix", "SEO metadata", "editorial calendar", "engagement hooks"]
+        }
+      ]
+    },
+    {
+      "id": "product-management",
+      "label": "Product Management",
+      "signals": ["prd", "roadmap", "spec", "user-story", "product", "feature-brief", "prioritization", "okr"],
+      "skills": [
+        {
+          "name": "pm-discovery-prd",
+          "purpose": "Sharp problem framing, pre-build discovery questions, PRDs, and acceptance criteria",
+          "focus": ["problem & user jobs", "scope & non-goals", "edge cases", "measurable acceptance criteria"]
+        },
+        {
+          "name": "pm-metrics-release",
+          "purpose": "Prioritization frameworks, success metrics, experiment design, and release notes",
+          "focus": ["north-star & guardrails", "RICE/impact triage", "rollout plans", "stakeholder release notes"]
+        }
+      ]
+    },
+    {
+      "id": "hr-admin",
+      "label": "HR & Administration",
+      "signals": ["hiring", "onboarding", "sop", "policy", "hr", "admin", "job-description", "handbook", "compliance"],
+      "skills": [
+        {
+          "name": "hr-hiring-onboarding",
+          "purpose": "Clear job descriptions, structured interview rubrics, and 30-60-90 onboarding plans",
+          "focus": ["role scorecards", "interview rubrics", "onboarding checklists", "candidate comms"]
+        },
+        {
+          "name": "admin-sop-policy",
+          "purpose": "Actionable SOPs, internal policies, compliance checklists, and operations templates",
+          "focus": ["step-by-step SOPs", "policy clarity", "RACI ownership", "audit checklists"]
+        }
+      ]
+    }
+  ]
+}

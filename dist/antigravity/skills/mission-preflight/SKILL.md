@@ -1,7 +1,9 @@
 ---
 name: mission-preflight
-description: Step 0 cost-efficiency preflight — verify Context7 MCP, offer Graphify code graph and terse output, and check context-budgeting rules.
+description: Step 0 cost-efficiency preflight — verify Context7 MCP, check Graphify code graph nodes, offer terse output, check context budget, and preset up to 2 project-local domain skills.
 ---
+
+> Paths written `<skill-dir>/...` are relative to the directory that contains this SKILL.md.
 
 # Mission preflight
 
@@ -11,7 +13,11 @@ passed. Write this report in full prose; it is a mission document.
 Preferences live in `.actionboard/preferences.json` in the project root:
 
 ```json
-{ "graphify": "enabled", "terse_output": "declined" }
+{
+  "graphify": "enabled",
+  "terse_output": "declined",
+  "domain_skills": { "status": "enabled", "domain": "backend", "stack": "python", "skills": ["backend-architecture", "backend-security-perf"] }
+}
 ```
 
 Values are `enabled` or `declined`. A missing key means the user has not been asked yet.
@@ -112,7 +118,38 @@ available in this session. Do not install anything; simply note `active` or `bui
 All Agents automatically follow the bounded-read (`<= 300` lines) and filtered-output (`-q --tb=short`,
 `--stat`, `tail -n 50`) operating policy regardless.
 
-## 5. Preflight report
+## 5. Domain & stack skill preset (max 2, project-local — ask before installing)
+
+Goal: equip the project with **at most 2** high-signal skills tailored to the user's domain and
+stack without bloating global configuration or every-turn context.
+
+1. Read `<skill-dir>/domain-presets.json`.
+2. Detect the user's **domain and stack** from the mission objective and project root signals
+   (`package.json`, `pyproject.toml`, `pubspec.yaml`, `Dockerfile`, `docs/`, etc.). Supported
+   domains: `backend`, `frontend`, `mobile`, `cloud-devops`, `video-editing`, `sales-marketing`,
+   `ngo`, `content-creation`, `product-management`, and `hr-admin`.
+3. Check `.actionboard/preferences.json` for `domain_skills`:
+   - If `domain_skills.status` is `"enabled"` or `"declined"` for the same `domain`, skip asking
+     and report the existing preset.
+   - Otherwise, propose the **2 skills** for the detected domain (tailored to the detected stack)
+     and ask:
+     > Detected domain: **<domain>** (<stack or focus>). Install/preset these 2 project-local
+     > skills in `<project-skill-dir>`?
+     > 1. `<skill-1>` — <purpose>
+     > 2. `<skill-2>` — <purpose>
+     >
+     > Proceed? **yes / no**
+4. On **yes**:
+   - Install or scaffold **inside the project repo only** (`.claude/skills/` for Claude Code,
+     `.agents/skills/` for Codex/Antigravity, `.opencode/skills/` for OpenCode — never globally).
+   - If a vetted registry skill matches the stack, install it project-locally; otherwise scaffold
+     concise (`<= 80` lines) project-local `SKILL.md` files using the domain preset's `purpose`
+     and `focus` areas tailored to this repo's stack.
+   - Record `"domain_skills": { "status": "enabled", "domain": "<id>", "stack": "<stack>", "skills": ["<s1>", "<s2>"] }`
+     in `.actionboard/preferences.json`.
+5. On **no**, record `"domain_skills": { "status": "declined", "domain": "<id>" }`.
+
+## 6. Preflight report
 
 Write the preferences file, then report in full prose:
 
@@ -122,6 +159,7 @@ Write the preferences file, then report in full prose:
 | Graphify | graph ready / declined / install failed | version, node count from GRAPH_REPORT.md |
 | Terse output | on / off | |
 | Context budget | active / built-in policy only | MCP name if present, plus bounded reads & quiet logs |
+| Domain skills | preset (2) / declined / skipped | domain, stack, and project-local skill names |
 
 End with `Files created/changed:` listing `.actionboard/preferences.json`, `graphify-out/` if it
-was built, or `none`.
+was built, any project-local skills created, or `none`.
