@@ -172,15 +172,21 @@ def ab_create_mission_actionlist(
     item_type: ActionType = "SWE",
     tags: Optional[List[str]] = None,
     initial_status: ActionStatus = "Todo",
+    notes: Optional[str] = None,
+    item_notes: Optional[List[str]] = None,
 ) -> dict:
     """Create 1 ActionList with one ActionItem per entry in items (the Mission Plan's steps, 5 by default).
 
+    Format title as "[dept]/[work title]" (e.g. "Sales/Meet vendor on East Coast", "SWE/Build MCP Server");
+    if no "/" is present, item_type is prefixed automatically. `notes` (lowercase String) stores the
+    ActionList description and automatically includes mission_id when provided. `item_notes` accepts one
+    concise description per item (keep within 200-250 chars; stored in ActionItem `Notes: [String]`).
     Each item starts as initial_status (default Todo; pass Done for already-completed/retro work) and is
-    assigned to your ActionAssist profile. The ActionList and item ids are saved in .actionboard/config.json
-    so ab_submit_mission checks them before marking the mission REVIEWING. board_id defaults to the selected Board.
+    assigned to your ActionAssist profile.
     """
     return core.create_mission_actionlist(board_id, title, items, mission_id=mission_id, item_type=item_type,
-                                          tags=tags, initial_status=initial_status)
+                                          tags=tags, initial_status=initial_status, notes=notes,
+                                          item_notes=item_notes)
 
 
 @_tool(idempotent=True)
@@ -192,10 +198,11 @@ def ab_update_action_item(
     item_type: ActionType,
     board_id: Optional[str] = None,
     tags: Optional[List[str]] = None,
+    notes: Optional[List[str]] = None,
 ) -> dict:
-    """Update one ActionItem's title, status, Type and tags, e.g. status Done when its work is finished."""
+    """Update one ActionItem's title, status, Type, tags, and Notes (array of 200-250 char descriptions)."""
     return core.update_action_item(action_item_id, actionlist_id, title, status, item_type, board_id=board_id,
-                                   tags=tags)
+                                   tags=tags, notes=notes)
 
 
 def main(argv=None):

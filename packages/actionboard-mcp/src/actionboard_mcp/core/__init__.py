@@ -242,14 +242,28 @@ def _services(fn):
         raise ActionBoardError(str(exc)) from None
 
 
+def _trim_note(text, limit=250):
+    s = " ".join(str(text or "").split())
+    return s if len(s) <= limit else s[: limit - 3].rstrip() + "..."
+
+
+def _format_actionlist_title(title, dept):
+    clean = " ".join(str(title or "").split())
+    if "/" in clean:
+        return clean
+    return "%s/%s" % (dept, clean)
+
+
 def _item(a):
     return {"id": a.get("id"), "title": a.get("ActionItem"), "status": a.get("ActionStatus"), "type": a.get("Type"),
-            "tags": a.get("tags") or [], "assigned_profile_ids": a.get("assignedProfileIds") or []}
+            "tags": a.get("tags") or [], "notes": a.get("Notes") or [],
+            "assigned_profile_ids": a.get("assignedProfileIds") or []}
 
 
 def create_mission_actionlist(board_id, title, items, mission_id=None, item_type="SWE", tags=None,
-                              initial_status="Todo"):
-    """1 ActionList plus one ActionItem per entry in `items`, each assigned to your ActionAssist profile.
+                              initial_status="Todo", notes=None, item_notes=None):
+    """1 ActionList (`[dept]/[work title]` + lowercase `notes` with mission_id) plus one ActionItem
+    per entry in `items` (capital `Notes: [String]`, <=250 chars each), assigned to your profile.
 
     Saves actionlist_id and action_item_ids in .actionboard/config.json, so ab_submit_mission can check
     them before it marks the mission REVIEWING. Pass initial_status="Done" for already-completed work.
@@ -261,22 +275,36 @@ def create_mission_actionlist(board_id, title, items, mission_id=None, item_type
     _choice(initial_status, ACTION_STATUSES, "initial_status")
     _project_root()
 
+    formatted_title = _format_actionlist_title(title, item_type)
+    notes_list = list(item_notes or [])
+    note_parts = [str(notes).strip()] if notes and str(notes).strip() else []
+    if mission_id and not any(str(mission_id) in p for p in note_parts):
+        note_parts.append("Mission ID: %s" % mission_id)
+    list_notes = " | ".join(note_parts) if note_parts else None
+
     def create():
         settings, pod_token, board = _pod_context(board_id)
         profile_id = commands.require_my_profile_id(settings)
         cfg = settings["cfg"]
-        actionlist = _services(lambda: pod_services.create_actionlist(
-            settings, pod_token, board, {"action": title, "actionListStatus": "Active"}))
+        al_fields = {"action": formatted_title, "actionListStatus": "Active"}
+        if list_notes:
+            al_fields["notes"] = list_notes
+        actionlist = _services(lambda: pod_services.create_actionlist(settings, pod_token, board, al_fields))
         # Saved as each record is made, so a failure part-way still leaves the created ids on disk.
         cfg.update(actionlist_id=actionlist["id"], action_item_ids=[], actionlist_board_id=board,
                    actionlist_mission_id=mission_id or None)
         common.save_config_json(settings["config_file"], cfg)
         start = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
         created = []
-        for text in items:
-            action = _services(lambda: pod_services.create_action(settings, pod_token, board, actionlist["id"], {
-                "ActionItem": text, "ActionStatus": initial_status, "Type": item_type, "tags": list(tags or []),
-                "startDate": start}))
+        for idx, text in enumerate(items):
+            item_fields = {
+                "ActionItem": text, "ActionStatus": initial_status, "Type": item_type,
+                "tags": list(tags or []), "startDate": start,
+            }
+            if idx < len(notes_list) and str(notes_list[idx] or "").strip():
+                item_fields["Notes"] = [_trim_note(notes_list[idx])]
+            action = _services(lambda f=item_fields: pod_services.create_action(
+                settings, pod_token, board, actionlist["id"], f))
             pod_services.assign_action(settings, pod_token, action["id"], [profile_id])
             action["assignedProfileIds"] = [profile_id]
             created.append(action)
@@ -285,13 +313,14 @@ def create_mission_actionlist(board_id, title, items, mission_id=None, item_type
         return actionlist, created, board, profile_id
 
     _, (actionlist, created, board, profile_id), _ = run(create)
-    return redact({"actionlist_id": actionlist["id"], "board_id": board, "mission_id": mission_id or None,
-                   "assigned_profile_id": profile_id, "items": [_item(a) for a in created],
-                   "config_file": os.path.abspath(CONFIG_PATH)})
+    return redact({"actionlist_id": actionlist["id"], "title": formatted_title, "notes": list_notes,
+                   "board_id": board, "mission_id": mission_id or None, "assigned_profile_id": profile_id,
+                   "items": [_item(a) for a in created], "config_file": os.path.abspath(CONFIG_PATH)})
 
 
-def update_action_item(action_item_id, actionlist_id, title, status, item_type, board_id=None, tags=None):
-    """Update one ActionItem (title, status, Type, tags), e.g. status Done when its work is finished."""
+def update_action_item(action_item_id, actionlist_id, title, status, item_type, board_id=None, tags=None,
+                       notes=None):
+    """Update one ActionItem (title, status, Type, tags, Notes), e.g. status Done when finished."""
     _choice(status, ACTION_STATUSES, "status")
     _choice(item_type, ACTION_TYPES, "item_type")
 
@@ -299,6 +328,10 @@ def update_action_item(action_item_id, actionlist_id, title, status, item_type, 
         settings, pod_token, board = _pod_context(board_id)
         fields = {"ActionItem": title, "ActionStatus": status, "Type": item_type,
                   "tags": list(tags) if tags is not None else None}
+        if notes is not None:
+            cleaned = [_trim_note(n) for n in notes if str(n or "").strip()]
+            if cleaned:
+                fields["Notes"] = cleaned
         current = pod_services.get_action(settings, pod_token, action_item_id)
         if actionlist_id and current.get("actionlistID") not in (None, actionlist_id):
             raise ActionBoardError("action item %s is not in ActionList %s" % (action_item_id, actionlist_id))

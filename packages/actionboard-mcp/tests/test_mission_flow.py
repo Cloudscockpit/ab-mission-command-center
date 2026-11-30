@@ -285,3 +285,42 @@ def test_submit_falls_back_to_completed_when_reviewing_rejected(logged_in, missi
     result = data(call("ab_submit_mission", mission_dir=mission_dir))
     assert result["status"] == "COMPLETED"
     assert status_updates(logged_in)[-1] == "COMPLETED"
+
+
+def test_actionlist_title_format_and_notes_fields(logged_in):
+    select()
+    long_desc = "A" * 300
+    created = data(call(
+        "ab_create_mission_actionlist",
+        board_id="board-eng-42",
+        title="Meet vendor on East Coast",
+        items=["Confirm venue", "Review pricing"],
+        mission_id="mission-uuid-999",
+        item_type="Sales",
+        notes="Q4 field outreach",
+        item_notes=[long_desc, "Finalize tiered pricing deck before call."],
+    ))
+    assert created["title"] == "Sales/Meet vendor on East Coast"
+    assert "mission-uuid-999" in created["notes"]
+
+    al_calls = [c for c in logged_in.graphql_calls if "actionlists_createActionList" in c["query"]]
+    assert al_calls[-1]["variables"]["input"]["action"] == "Sales/Meet vendor on East Coast"
+    assert isinstance(al_calls[-1]["variables"]["input"]["notes"], str)
+    assert "mission-uuid-999" in al_calls[-1]["variables"]["input"]["notes"]
+
+    ai_calls = [c for c in logged_in.graphql_calls if "actionlists_createAction" in c["query"]
+                and "actionlists_createActionList" not in c["query"]]
+    first_notes = ai_calls[-2]["variables"]["input"]["Notes"]
+    assert isinstance(first_notes, list) and len(first_notes) == 1 and len(first_notes[0]) <= 250
+
+    data(call(
+        "ab_update_action_item",
+        action_item_id=created["items"][0]["id"],
+        actionlist_id=created["actionlist_id"],
+        title="Confirm venue",
+        status="Done",
+        item_type="Sales",
+        notes=["Venue booked and contract signed with East Coast hotel."],
+    ))
+    upd_calls = [c for c in logged_in.graphql_calls if "actionlists_updateAction" in c["query"]]
+    assert upd_calls[-1]["variables"]["input"]["Notes"] == ["Venue booked and contract signed with East Coast hotel."]
