@@ -3,11 +3,11 @@
 ## Unreleased
 
 ### Changed
-- The Claude Code OpenShell guard hook now does nothing when the `openshell` CLI is not on PATH
-  and the command does not name openshell. It used to start Python on every Bash and PowerShell
-  call in every project. With openshell installed, every command still reaches the guard, so
-  encoded PowerShell payloads are still caught. Prepares the plugin for Anthropic's plugin
-  directory review, which fails tool hooks that run outside the plugin's purpose.
+- The Claude Code OpenShell guard hook now returns at once, without starting Python, unless the
+  command names openshell or runs an encoded PowerShell payload. Those are the only commands the
+  guard acts on, so no decision changes. It used to start Python on every Bash and PowerShell
+  call in every project. Prepares the plugin for Anthropic's plugin directory review, which fails
+  tool hooks that run outside the plugin's purpose.
 - The plugin description now says what the hook checks, that it logs to `.openshell-audit.log`,
   and that it makes no network calls.
 
