@@ -549,7 +549,14 @@ The guard is defense in depth, not a sandbox; see the limits in
 [`docs/capability-matrix.md`](docs/capability-matrix.md#guard-limits).
 
 State-changing `openshell` calls are appended to `.openshell-audit.log` (or
-`$OPENSHELL_AUDIT_LOG`).
+`$OPENSHELL_AUDIT_LOG`). The hook makes no network calls.
+
+In Claude Code the hook returns at once, without starting Python, when the `openshell` CLI is
+not on PATH and the command does not name openshell. On a machine without OpenShell it therefore
+does nothing for unrelated commands. The hook sees the PATH Claude Code was started with. If
+`openshell` lives in a folder that only your shell profile adds, as can happen when Claude Code
+starts from the desktop app, commands that name openshell are still guarded, but encoded
+PowerShell payloads are not.
 
 ## Cost optimisation and up-to-date context
 

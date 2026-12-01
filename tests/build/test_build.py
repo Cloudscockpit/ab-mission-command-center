@@ -131,6 +131,18 @@ class Dist(unittest.TestCase):
         self.assertEqual(market["plugins"][0]["source"], "./dist/claude")
         self.assertEqual(json.loads(read(DIST, "opencode", "actionboard", "config.json"))["version"], version)
 
+    def test_claude_manifest_directory_fields(self):
+        # Anthropic's plugin directory wants a privacy policy for a plugin that reaches remote
+        # services, and an install description that discloses the shell-command hook.
+        manifest = json.loads(read(DIST, "claude", ".claude-plugin", "plugin.json"))
+        self.assertTrue(manifest.get("privacyPolicyUrl", "").startswith("https://"), manifest.keys())
+        self.assertIn("hook", manifest["description"])
+        self.assertIn(".openshell-audit.log", manifest["description"])
+        market = json.loads(read(ROOT, ".claude-plugin", "marketplace.json"))
+        self.assertEqual(market["plugins"][0]["description"], manifest["description"])
+        # The disclosure describes the gated Claude shim; other CLIs' hooks are not gated.
+        self.assertNotIn(".openshell-audit.log", json.loads(read(DIST, "antigravity", "plugin.json"))["description"])
+
     def test_no_unrendered_placeholders(self):
         for path in walk(DIST, (".md", ".json", ".toml", ".ts")):
             self.assertNotRegex(read(path), r"\{\{[a-z_]+(:[a-z_]+)?\}\}", path)
