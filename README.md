@@ -549,7 +549,13 @@ The guard is defense in depth, not a sandbox; see the limits in
 [`docs/capability-matrix.md`](docs/capability-matrix.md#guard-limits).
 
 State-changing `openshell` calls are appended to `.openshell-audit.log` (or
-`$OPENSHELL_AUDIT_LOG`).
+`$OPENSHELL_AUDIT_LOG`). The hook makes no network calls.
+
+In Claude Code the hook returns at once, without starting Python, unless the command names
+openshell or runs an encoded PowerShell payload. Quotes, backslashes, `^` and `` ` `` escapes do
+not hide the name. Those are the only commands the guard acts on, so skipping the rest changes
+no decision. The check reads only the command text, so it works the same wherever `openshell` is
+installed.
 
 ## Cost optimisation and up-to-date context
 
