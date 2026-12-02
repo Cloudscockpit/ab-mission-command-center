@@ -75,6 +75,19 @@ def test_list_assigned_filters_by_my_profile_on_the_server_and_locally(logged_in
     assert sent["search"] == "Webhook" and sent["sort"] == {"field": "STATUS", "order": "ASC"}
 
 
+def test_list_missions_sends_only_the_optional_arguments_it_sets(logged_in):
+    # The live API rejects a null search or sort, and receives a declared variable left unset as null.
+    select()
+    data(call("ab_list_assigned"))
+    sent = queries_named(logged_in, "assistprofile_listMissionsByBoard")[-1]
+    assert "filter: $filter" in sent["query"]
+    assert "$search" not in sent["query"] and "$sort" not in sent["query"]
+    assert set(sent["variables"]) == {"boardId", "pagination", "filter"}
+    data(call("ab_list_assigned", search="Webhook", sort_field="STATUS"))
+    sent = queries_named(logged_in, "assistprofile_listMissionsByBoard")[-1]
+    assert "search: $search" in sent["query"] and "sort: $sort" in sent["query"]
+
+
 def test_list_assigned_drops_missions_the_server_failed_to_filter(logged_in, monkeypatch):
     select()
     original_call = type(logged_in).__call__

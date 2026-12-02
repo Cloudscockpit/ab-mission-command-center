@@ -39,6 +39,9 @@
 - `ab_list_assigned` and `ab_fetch_mission` (and `assigned` / `fetch`) work again for accounts with no
   ActionAssist Profile. They use the profile ID the Pod sign-in carries, as 1.4.1 did, instead of refusing
   with a message about submitting. Submitting still requires an ActionAssist Profile.
+- Listing a board's missions works against the live API again (`ab_list_assigned`, `missions`, and the
+  existing-mission lookup in `submit`). The query declared `search` and `sort` even when they were not set,
+  and the API rejects them as null; it now sends only the arguments in use.
 
 ## 1.4.1 — 2026-11-29
 
