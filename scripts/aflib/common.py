@@ -3,9 +3,10 @@
 from collections import OrderedDict
 
 import json
+import os
 
 from . import frontmatter
-from .model import glossary_section, render_text, render_tree
+from .model import SRC, _read, glossary_section, render_text, render_tree
 
 # Mandatory for every target: the hosted Context7 MCP server (Streamable HTTP, no
 # Node needed). An optional CONTEXT7_API_KEY raises its rate limits.
@@ -13,10 +14,14 @@ CONTEXT7_URL = "https://mcp.context7.com/mcp"
 
 # The ActionBoard MCP server (packages/actionboard-mcp): login, Pods/Boards, fetch and submit missions.
 # Every target's MCP config runs `uvx --from ACTIONBOARD_MCP_SOURCE actionboard-mcp`, so users need uv,
-# not a clone; the server works in the client's project folder. Pin it here, in one place: a release tag
-# ("git+https://github.com/Cloudscockpit/ab-mission-command-center@v1.4.0#subdirectory=packages/actionboard-mcp")
-# or PyPI ("actionboard-mcp==0.1.0").
-ACTIONBOARD_MCP_SOURCE = "git+https://github.com/Cloudscockpit/ab-mission-command-center#subdirectory=packages/actionboard-mcp"
+# not a clone; the server works in the client's project folder. Skills that run `actionboard-cli` use
+# the same source through {{actionboard_mcp_source}}. It is pinned to the release tag for src/VERSION,
+# so a release runs the server from its own tag: push tag v<VERSION> when the release merges, or the
+# launcher points at a tag that does not exist yet. Anthropic's plugin directory blocks unpinned
+# launchers. To move to PyPI instead, use "actionboard-mcp==<version>" here.
+ACTIONBOARD_MCP_REF = "v" + _read(os.path.join(SRC, "VERSION")).strip()
+ACTIONBOARD_MCP_SOURCE = ("git+https://github.com/Cloudscockpit/ab-mission-command-center@%s"
+                          "#subdirectory=packages/actionboard-mcp" % ACTIONBOARD_MCP_REF)
 ACTIONBOARD_MCP_ARGS = ["--from", ACTIONBOARD_MCP_SOURCE, "actionboard-mcp"]
 MCP_SERVERS = ("context7", "actionboard")
 
@@ -51,7 +56,8 @@ ARGS_TEXT = "the objective the user typed after the skill name"
 
 def skill_values(tools, skill_dir, skills_root, args="<arguments>"):
     v = {"tool:" + k: t for k, t in tools.items()}
-    v.update(skill_dir=skill_dir, skills_root=skills_root, args=args)
+    v.update(skill_dir=skill_dir, skills_root=skills_root, args=args,
+             actionboard_mcp_source=ACTIONBOARD_MCP_SOURCE)
     return v
 
 

@@ -90,7 +90,7 @@ def ab_list_assigned(
     sort_field: Optional[SortField] = None,
     sort_order: Optional[Literal["ASC", "DESC"]] = None,
 ) -> dict:
-    """List board missions assigned to you (assignedAgentProfileId = your ActionAssist profileId) and your invitations.
+    """List board missions assigned to you (assignedAgentProfileId = your ActionAssist profileId, or the Pod sign-in's profile ID when the account has none) and your invitations.
 
     Never lists unassigned missions or other people's. Optional filters: statuses, a title search,
     a start-date range (AWSDateTime start_from/start_to) and a sort.

@@ -5,7 +5,7 @@ import json
 from collections import OrderedDict
 
 from aflib import frontmatter
-from aflib.common import mcp_json
+from aflib.common import ACTIONBOARD_MCP_SOURCE, mcp_json
 from aflib.model import adapter_file, adapter_tree, bash_mode, caps, render_text, render_tree, target_meta
 
 NAME = "claude"
@@ -39,6 +39,7 @@ def values(skill=None):
     v = {"tool:" + k: t for k, t in TOOLS.items()}
     v["skills_root"] = "${CLAUDE_PLUGIN_ROOT}/skills"
     v["args"] = "$ARGUMENTS"
+    v["actionboard_mcp_source"] = ACTIONBOARD_MCP_SOURCE
     if skill:
         v["skill_dir"] = "${CLAUDE_PLUGIN_ROOT}/skills/" + skill
     return v

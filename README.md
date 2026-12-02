@@ -53,6 +53,20 @@ Prefer the terminal? The same steps are `actionboard-cli signup --region bd`, th
 `ab login` and `ab select`. Both commands are described
 under [Commands in your terminal](#commands-in-your-terminal).
 
+## What's new in 1.4.2
+
+- **One ActionBoard MCP server for every CLI.** Sign-in, Pods and Boards, and fetching and
+  submitting missions now run through the bundled `actionboard` MCP server. It is started with
+  `uvx`, so you need [uv](https://docs.astral.sh/uv/) but not a clone.
+- **Pinned to the release.** The server and the `actionboard-cli` commands in skills run from this
+  release's tag, not from `main`.
+- **Retro mode and smarter resume.** The Black Agent can write up and submit work you already
+  finished, and skips assignments whose files git shows are already done.
+- **Domain presets at Step 0.** Preflight suggests up to two project-local skills for your domain
+  and remembers your choice.
+- **A quieter OpenShell hook.** In Claude Code the guard starts only for commands that name
+  openshell or run encoded PowerShell.
+
 ## What's new in 1.4.1
 
 - **Mission listings work again.** The ActionBoard API changed how mission lists are paged, which

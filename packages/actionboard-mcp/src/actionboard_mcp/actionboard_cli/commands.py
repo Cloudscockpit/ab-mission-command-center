@@ -55,6 +55,27 @@ def require_my_profile_id(settings, interactive=False, opener=None):
     return profile["profileId"]
 
 
+def my_profile_id_for_reads(settings, pod_id_token, interactive=False, opener=None):
+    """The profileId your missions are assigned to, for listing and fetching them.
+
+    The ActionAssist profileId when the account has one; otherwise the custom:profileId the Pod sign-in token
+    carries, which ActionBoard assigns missions to even when getMyProfile is null (1.4.1 read it from there).
+    The profile ID cached at sign-in is never used. Writes keep the hard block in require_my_profile_id.
+    """
+    from .api import fetch_my_profile
+    from .auth import decode_jwt_payload
+    from .auth import ensure_main_token
+    from .common import fail
+    main_token = ensure_main_token(settings, interactive=interactive, opener=opener)
+    profile = fetch_my_profile(settings, main_token, opener=opener) or {}
+    profile_id = profile.get("profileId") or decode_jwt_payload(pod_id_token).get("custom:profileId")
+    if not profile_id:
+        fail("could not tell which ActionBoard profile is yours: this account has no ActionAssist Profile and "
+             "the Pod sign-in carries no profile ID, so your assigned missions cannot be listed. Sign in again, "
+             "or create your ActionAssist Profile in the ActionBoard app. Nothing on the board was changed.")
+    return profile_id
+
+
 def fetch_assigned_missions(settings, pod_id_token, board_id, profile_id, statuses=None, search=None,
                             sort=None, start_date_range=None, opener=None):
     """Board missions assigned to profile_id only, filtered on the server by assignedAgentProfileId."""
@@ -939,7 +960,7 @@ def cmd_assigned(args, opener=None):
     pod, pod_id_token, _ = _resolve_pod_token_and_profile(
         settings, None, pod_arg=args.pod, interactive=interactive, opener=opener
     )
-    profile_id = require_my_profile_id(settings, interactive=interactive, opener=opener)
+    profile_id = my_profile_id_for_reads(settings, pod_id_token, interactive=interactive, opener=opener)
     board_filter = args.board or settings["cfg"].get("board_id")
 
     assigned_missions = []
@@ -1024,7 +1045,7 @@ def cmd_fetch(args, opener=None):
     pod, pod_id_token, _ = _resolve_pod_token_and_profile(
         settings, None, pod_arg=args.pod, interactive=interactive, opener=opener
     )
-    profile_id = require_my_profile_id(settings, interactive=interactive, opener=opener)
+    profile_id = my_profile_id_for_reads(settings, pod_id_token, interactive=interactive, opener=opener)
     pod_id = pod["podId"]
     cfg = settings["cfg"]
     board_id = args.board or cfg.get("board_id")

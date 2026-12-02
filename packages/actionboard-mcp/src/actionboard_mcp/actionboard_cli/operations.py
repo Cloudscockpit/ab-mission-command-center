@@ -184,15 +184,14 @@ query Boards_getMyBoards($podId: String, $searchTerm: String) {
 """
 
 
-QUERY_LIST_MISSIONS_BY_BOARD = """
+_LIST_MISSIONS_OPTIONAL_ARGS = (("filter", "Assistprofile_MissionFilterInput"), ("search", "String"),
+                                ("sort", "Assistprofile_MissionSortInput"))
+_LIST_MISSIONS_BY_BOARD = """
 query Assistprofile_listMissionsByBoard(
   $boardId: ID!
-  $pagination: Assistprofile_PaginationInput
-  $filter: Assistprofile_MissionFilterInput
-  $search: String
-  $sort: Assistprofile_MissionSortInput
+  $pagination: Assistprofile_PaginationInput%(declarations)s
 ) {
-  assistprofile_listMissionsByBoard(boardId: $boardId, pagination: $pagination, filter: $filter, search: $search, sort: $sort) {
+  assistprofile_listMissionsByBoard(boardId: $boardId, pagination: $pagination%(arguments)s) {
     nextToken
     total
     items {
@@ -223,6 +222,23 @@ query Assistprofile_listMissionsByBoard(
   }
 }
 """
+
+
+def query_list_missions_by_board(optional=()):
+    """listMissionsByBoard declaring only the optional arguments named in `optional` (filter, search, sort).
+
+    The live API rejects a null search or sort, and it receives a declared variable that is left unset as
+    null, so an argument appears in the query only when the caller sets it.
+    """
+    used = [(name, kind) for name, kind in _LIST_MISSIONS_OPTIONAL_ARGS if name in optional]
+    return _LIST_MISSIONS_BY_BOARD % {
+        "declarations": "".join("\n  $%s: %s" % (name, kind) for name, kind in used),
+        "arguments": "".join(", %s: $%s" % (name, name) for name, _ in used),
+    }
+
+
+# Every optional argument: the form the live schema contract check validates.
+QUERY_LIST_MISSIONS_BY_BOARD = query_list_missions_by_board(("filter", "search", "sort"))
 
 
 QUERY_GET_MISSION_INVITATION = """

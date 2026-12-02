@@ -200,7 +200,9 @@ def fetch_missions_by_board(settings, pod_id_token, board_id, limit=None, opener
     The server takes `pagination: {limit, nextToken}`; the first page omits `nextToken`, because
     a null token is not the same as no token. `limit=None` returns every mission.
     """
-    from .operations import QUERY_LIST_MISSIONS_BY_BOARD
+    from .operations import query_list_missions_by_board
+    optional = {k: v for k, v in (("filter", mission_filter), ("search", search), ("sort", sort)) if v}
+    query = query_list_missions_by_board(optional)
     missions, next_token = [], None
     for _ in range(_PAGE_CAP):
         want = page_size if limit is None else min(page_size, limit - len(missions))
@@ -212,9 +214,8 @@ def fetch_missions_by_board(settings, pod_id_token, board_id, limit=None, opener
         data = graphql_request(
             settings["endpoint"],
             settings["api_key"],
-            QUERY_LIST_MISSIONS_BY_BOARD,
-            dict({"boardId": board_id, "pagination": pagination},
-                 **{k: v for k, v in (("filter", mission_filter), ("search", search), ("sort", sort)) if v}),
+            query,
+            dict({"boardId": board_id, "pagination": pagination}, **optional),
             bearer_token=pod_id_token,
             opener=opener,
         )
