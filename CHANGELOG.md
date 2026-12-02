@@ -36,6 +36,9 @@
 
 ### Fixed
 - The Pods query no longer asks for the `region` field, which the live API does not have (#15).
+- `ab_list_assigned` and `ab_fetch_mission` (and `assigned` / `fetch`) work again for accounts with no
+  ActionAssist Profile. They use the profile ID the Pod sign-in carries, as 1.4.1 did, instead of refusing
+  with a message about submitting. Submitting still requires an ActionAssist Profile.
 
 ## 1.4.1 — 2026-11-29
 
