@@ -1,6 +1,6 @@
 {
   "name": "@actionboard-ai/install",
-  "version": "1.4.2",
+  "version": "1.4.3",
   "description": "Zero-clone installer for ActionBoard (Codex, Antigravity, OpenCode). Run with npx.",
   "bin": {
     "actionboard-install": "bin/install.js"

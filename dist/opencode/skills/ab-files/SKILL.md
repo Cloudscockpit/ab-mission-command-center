@@ -7,7 +7,7 @@ description: List, upload, download, and delete ActionBoard board files and fold
 
 All commands run `actionboard-cli` from the `actionboard-mcp` package (the same package as the
 `actionboard` MCP server). It needs [uv](https://docs.astral.sh/uv/); below, `actionboard-cli` is short for
-`uvx --from "git+https://github.com/Cloudscockpit/ab-mission-command-center@v1.4.2#subdirectory=packages/actionboard-mcp" actionboard-cli`. The Pod and Board come from the project
+`uvx --from "git+https://github.com/Cloudscockpit/ab-mission-command-center@v1.4.3#subdirectory=packages/actionboard-mcp" actionboard-cli`. The Pod and Board come from the project
 config (`.actionboard/config.json`); pass `--board <id>` to override. Add `--no-input --json` when
 you run commands, because an agent session cannot prompt.
 
