@@ -1,0 +1,63 @@
+# actionboard-mcp sandbox acceptance test (tests/sandbox/README.md) — action profile, enforce mode.
+#
+# Writable: /workspace (the MCP project dir lives at /workspace/project) and /tmp. Everything else is read-only
+# or unreachable, so the server cannot write outside its workspace even if its own path guard were bypassed.
+#
+# Egress, each bound to one resolved binary:
+#   packages           pypi only, uv only (installs the wheel's deps; python itself cannot reach pypi)
+#   actionboard_edge   the edge proxy only, python only, POST /graphql only; everything else on that host denied
+#   actionboard_login  the sign-in page's code exchange only (email/password sign-in; Google and LinkedIn
+#                      redeem through the edge instead)
+#
+# What the binary binding does NOT give you (observed on OpenShell 0.0.110):
+#   - A binding covers the binary AND every process it starts: the proxy walks the ancestor chain. curl started
+#     by the bound python inherits python's egress (check S12). Binding a general-purpose interpreter therefore
+#     constrains other tools only when they run directly; the host + method/path rules are the real boundary.
+#   - include_workdir makes /sandbox writable, and the interpreter bound above lives under /sandbox/.uv
+#     (check S11 fails on purpose). Landlock grants are additive, so a read_only entry for /sandbox/.uv cannot
+#     carve it back out of a writable /sandbox.
+#
+# The interpreter path embeds the Python version and CPU arch. Re-verify after a base-image bump:
+#   openshell sandbox exec -n <sandbox> -- readlink -f /usr/local/bin/python3
+version: 1
+filesystem_policy:
+  include_workdir: true
+  read_only: [/usr, /lib, /etc]
+  read_write: [/tmp, /workspace, /dev/null]
+landlock:
+  compatibility: best_effort
+network_policies:
+  packages:
+    name: packages
+    endpoints:
+      - { host: pypi.org, port: 443 }
+      - { host: files.pythonhosted.org, port: 443 }
+    binaries:
+      - { path: /usr/local/bin/uv }
+  actionboard_edge:
+    name: actionboard-edge
+    endpoints:
+      - host: actionboard-edge-proxy.ab-mobile.workers.dev
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        rules:
+          - allow: { method: POST, path: "/graphql" }
+        deny_rules:
+          - { method: DELETE, path: "/**" }
+          - { method: POST,   path: "/admin/**" }
+    binaries:
+      - { path: /sandbox/.uv/python/cpython-3.14.3-linux-aarch64-gnu/bin/python3.14 }
+  # Live sign-in only. The browser (on the host) talks to Cognito and the callback Lambda; the sandbox only
+  # redeems the one-time code with its PKCE verifier. Nothing else on that host is reachable.
+  actionboard_login:
+    name: actionboard-login
+    endpoints:
+      - host: mission-command-center-login.vercel.app
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        rules:
+          - allow: { method: POST, path: "/api/cli/exchange" }
+    binaries:
+      - { path: /sandbox/.uv/python/cpython-3.14.3-linux-aarch64-gnu/bin/python3.14 }
