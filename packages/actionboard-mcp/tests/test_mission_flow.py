@@ -1,11 +1,12 @@
 """Profile hard block, assigned-only missions, the opt-in Missions/ folder tree, and the ActionList -> REVIEWING flow."""
 import json
+import time
 from pathlib import Path
 
 import pytest
 
 from actionboard_mcp import cli
-from conftest import call, data
+from conftest import call, data, ref
 
 PLAN_ITEMS = ["Recon", "Implement", "Test", "Review", "Report"]
 
@@ -18,6 +19,11 @@ def mutations(transport):
     """Board-changing GraphQL calls (token refresh is not one)."""
     return [c["query"] for c in transport.graphql_calls
             if c["query"].lstrip().startswith("mutation") and "auth_refreshToken" not in c["query"]]
+
+
+def board_writes(transport):
+    """Mutations that change the Board: sign-in token refresh and the Pod token exchange (create + consume) are not."""
+    return [q for q in mutations(transport) if "ExchangeCode(" not in q]
 
 
 def queries_named(transport, name):
@@ -69,6 +75,19 @@ def test_list_assigned_filters_by_my_profile_on_the_server_and_locally(logged_in
     assert sent["search"] == "Webhook" and sent["sort"] == {"field": "STATUS", "order": "ASC"}
 
 
+def test_list_missions_sends_only_the_optional_arguments_it_sets(logged_in):
+    # The live API rejects a null search or sort, and receives a declared variable left unset as null.
+    select()
+    data(call("ab_list_assigned"))
+    sent = queries_named(logged_in, "assistprofile_listMissionsByBoard")[-1]
+    assert "filter: $filter" in sent["query"]
+    assert "$search" not in sent["query"] and "$sort" not in sent["query"]
+    assert set(sent["variables"]) == {"boardId", "pagination", "filter"}
+    data(call("ab_list_assigned", search="Webhook", sort_field="STATUS"))
+    sent = queries_named(logged_in, "assistprofile_listMissionsByBoard")[-1]
+    assert "search: $search" in sent["query"] and "sort: $sort" in sent["query"]
+
+
 def test_list_assigned_drops_missions_the_server_failed_to_filter(logged_in, monkeypatch):
     select()
     original_call = type(logged_in).__call__
@@ -100,6 +119,52 @@ def test_fetch_refuses_a_mission_assigned_to_someone_else(logged_in, mission_id)
     result = call("ab_fetch_mission", mission_id=mission_id, board_id="board-eng-42")
     assert result.is_error and "not assigned to you" in result.content[0].text
     assert not Path("docs/missions").exists()
+
+
+# Accounts with no ActionAssist Profile still have missions assigned to the profile ID their Pod sign-in
+# carries (custom:profileId). Reading them works, as it did in 1.4.1; submitting stays hard-blocked.
+
+def test_list_assigned_uses_the_pod_profile_without_an_actionassist_profile(logged_in):
+    select()
+    logged_in.my_profile = None
+    result = data(call("ab_list_assigned"))
+    assert result["profile_id"] == "prof-agent-007"
+    assert [m["missionId"] for m in result["missions"]] == ["mission-assigned-555"]
+    sent = queries_named(logged_in, "assistprofile_listMissionsByBoard")[-1]["variables"]
+    assert sent["filter"]["assignedAgentProfileId"] == "prof-agent-007"
+    assert board_writes(logged_in) == []
+
+
+def test_fetch_uses_the_pod_profile_without_an_actionassist_profile(logged_in):
+    select()
+    logged_in.my_profile = None
+    logged_in.board_missions.reverse()
+    assert data(call("ab_fetch_mission"))["mission_id"] == "mission-assigned-555"
+    refused = call("ab_fetch_mission", mission_id="mission-other-1", board_id="board-eng-42")
+    assert refused.is_error and "not assigned to you" in refused.content[0].text
+    assert board_writes(logged_in) == []
+
+
+def test_read_tools_refuse_plainly_when_no_profile_is_known(logged_in):
+    # A Pod token without custom:profileId; the profile ID cached at sign-in must not stand in for it.
+    logged_in.pod_id_token = ref.make_jwt({"sub": "user-pod-1", "custom:podId": "pod-alpha-1",
+                                           "exp": int(time.time()) + 3600})
+    select()
+    logged_in.my_profile = None
+    for tool in ("ab_list_assigned", "ab_fetch_mission"):
+        result = call(tool)
+        assert result.is_error, tool
+        text = result.content[0].text
+        assert "profile" in text and "submit" not in text and "uploaded" not in text, text
+    assert board_writes(logged_in) == []
+
+
+def test_submit_still_hard_blocks_when_only_the_pod_profile_is_known(logged_in, mission_dir):
+    select()
+    logged_in.my_profile = None
+    result = call("ab_submit_mission", mission_dir=mission_dir)
+    assert result.is_error and "ActionAssist Profile is required" in result.content[0].text
+    assert logged_in.s3_puts == [] and board_writes(logged_in) == []
 
 
 # --------------------------------------------------------------------------- 3c: Missions/ tree opt-in

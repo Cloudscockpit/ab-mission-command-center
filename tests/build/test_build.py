@@ -263,6 +263,19 @@ class Lint(unittest.TestCase):
         self.assertEqual(json.loads(read(DIST, "opencode", "actionboard", "mcp.json"))["mcp"]["context7"]["url"], url)
         self.assertIn('url = "%s"' % url, read(DIST, "codex", ".codex", "actionboard", "mcp.toml"))
 
+    def test_actionboard_mcp_pinned_to_release_tag(self):
+        # Anthropic's plugin directory blocks unpinned uvx launchers. Each release runs the
+        # server from its own tag, so bumping src/VERSION moves the pin with it.
+        version = read(ROOT, "src", "VERSION").strip()
+        self.assertEqual(ACTIONBOARD_MCP_SOURCE,
+                         "git+https://github.com/Cloudscockpit/ab-mission-command-center@v%s"
+                         "#subdirectory=packages/actionboard-mcp" % version)
+        for path in walk(DIST, (".json", ".toml", ".md", ".ts")):
+            self.assertNotIn("ab-mission-command-center#subdirectory=", read(path), path)
+        for parts in (("claude", "skills"), ("opencode", "skills"), ("antigravity", "skills"),
+                      ("codex", ".agents", "skills")):
+            self.assertIn(ACTIONBOARD_MCP_SOURCE, read(DIST, *parts, "ab-goals", "SKILL.md"), parts)
+
     def test_actionboard_mcp_configured_for_every_target(self):
         args = ["--from", ACTIONBOARD_MCP_SOURCE, "actionboard-mcp"]
         for parts in (("claude", ".mcp.json"), ("antigravity", "mcp_config.json")):

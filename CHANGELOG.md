@@ -1,8 +1,30 @@
 # Changelog
 
-## Unreleased
+## 1.4.2 — 2026-12-01
+
+### Added
+- The `actionboard` MCP server (`packages/actionboard-mcp`, #15). Every CLI target starts it with
+  `uvx`, so users need uv but not a clone. The same package provides the `ab` JSON CLI and the full
+  `actionboard-cli`. `ab-login`, `fetch-mission`, `submit-mission`, `mission-report`, and the Black
+  Agent use its `ab_*` tools. The duplicated `actionboard_cli/` and `submit_mission.py` copies under
+  `src/skills/` are gone, so `dist/` is about a third smaller. The server has 10 tools (#22):
+  `ab_logout`, `ab_post_progress`, and `ab_get_action_items` remain in the `ab` CLI only.
+- Step 0 domain presets (#22). `mission-preflight/domain-presets.json` suggests at most two
+  project-local skills for each of 10 domains, and remembers choices in
+  `.actionboard/preferences.json`.
+- Retro mode (#22). For work that is already done, locally or in a past GitHub PR, the Black Agent
+  writes the Brief, Plan, Report and dashboard and submits them for review, without dispatching
+  Red or Blue again.
+- Delta-aware resume (#22). Before dispatching Red or Blue, the Black Agent compares `git status`,
+  `git diff --stat` and `git log` with each assignment's owned files, and skips or narrows work
+  that is already done.
 
 ### Changed
+- The `actionboard` MCP server and the `actionboard-cli` commands in skills are pinned to this
+  release's tag (`…ab-mission-command-center@v1.4.2#subdirectory=packages/actionboard-mcp`). They
+  used to follow `main`, so an install could run code newer than the plugin that started it.
+  Anthropic's plugin directory also blocks unpinned `uvx` launchers. The pin comes from
+  `src/VERSION`, so each release moves it.
 - The Claude Code OpenShell guard hook now returns at once, without starting Python, unless the
   command names openshell or runs an encoded PowerShell payload. Those are the only commands the
   guard acts on, so no decision changes. It used to start Python on every Bash and PowerShell
@@ -10,9 +32,16 @@
   tool hooks that run outside the plugin's purpose.
 - The plugin description now says what the hook checks, that it logs to `.openshell-audit.log`,
   and that it makes no network calls.
-
-### Added
 - `privacyPolicyUrl` in the Claude Code `plugin.json` (https://actionboard.ai/privacy-policy).
+
+### Fixed
+- The Pods query no longer asks for the `region` field, which the live API does not have (#15).
+- `ab_list_assigned` and `ab_fetch_mission` (and `assigned` / `fetch`) work again for accounts with no
+  ActionAssist Profile. They use the profile ID the Pod sign-in carries, as 1.4.1 did, instead of refusing
+  with a message about submitting. Submitting still requires an ActionAssist Profile.
+- Listing a board's missions works against the live API again (`ab_list_assigned`, `missions`, and the
+  existing-mission lookup in `submit`). The query declared `search` and `sort` even when they were not set,
+  and the API rejects them as null; it now sends only the arguments in use.
 
 ## 1.4.1 — 2026-11-29
 
