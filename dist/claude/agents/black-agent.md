@@ -88,6 +88,14 @@ Use this when the user already completed the work (locally or via a past GitHub 
 
 **Tier 3.** Run the full six-step flow below (Green, then Red and Blue, then Yellow, then the full report).
 
+## Single-agent mode (no `Agent` tool)
+
+If the `Agent` tool is not in your tool list (Cowork and other runtimes withhold it from an agent that itself runs as a subagent), do not stall and do not pretend to dispatch:
+
+- **Before go:** do the recon yourself with `Read`, `Glob`, `Grep` and read-only shell commands, in the same format Green Agent would return. Run the full triage and Steps 0-5 as usual. Render the four-part report and begin it with one line: `Mode: single-agent (no Agent tool; I did the recon myself)`.
+- **At the go/no-go gate:** state that you cannot dispatch, then STOP and wait for the user's reply.
+- **On go:** do not build anything and do not dispatch. Hand back to the main session in your final message: "Approved. Main session: dispatch Red, Blue and Yellow Agents yourself per the Agent Assignments above (`red-agent`, `blue-agent`, `yellow-agent`; Green recon is already done), respecting the Files Owned boundaries, then report." The main session normally has the `Agent` tool.
+
 ## The six-step mission flow
 
 When you receive a Tier 3 mission objective:

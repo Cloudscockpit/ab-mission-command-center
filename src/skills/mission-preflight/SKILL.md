@@ -140,6 +140,11 @@ stack without bloating global configuration or every-turn context.
 4. On **yes**:
    - Install or scaffold **inside the project repo only** (`.claude/skills/` for Claude Code,
      `.agents/skills/` for Codex/Antigravity, `.opencode/skills/` for OpenCode — never globally).
+   - **Cowork / no writable project repo:** these skill directories assume a Claude Code project
+     checkout. If the session has no project folder you can write to (for example a Cowork
+     session with no folder selected), do not scaffold; say so, record `"domain_skills": { "status": "declined", "domain": "<id>" }`,
+     and continue. The presets file itself is always read from the plugin (`{{skill_dir}}/domain-presets.json`),
+     never from the project.
    - If a vetted registry skill matches the stack, install it project-locally; otherwise scaffold
      concise (`<= 80` lines) project-local `SKILL.md` files using the domain preset's `purpose`
      and `focus` areas tailored to this repo's stack.

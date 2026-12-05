@@ -10,7 +10,7 @@ then sign in to the plugin through the existing login.
 
 All commands run `actionboard-cli` from the `actionboard-mcp` package (the same package as the
 `actionboard` MCP server). It needs [uv](https://docs.astral.sh/uv/); below, `actionboard-cli` is short for
-`uvx --from "git+https://github.com/Cloudscockpit/ab-mission-command-center@v1.4.2#subdirectory=packages/actionboard-mcp" actionboard-cli`.
+`uvx --from "git+https://github.com/Cloudscockpit/ab-mission-command-center@v1.4.3#subdirectory=packages/actionboard-mcp" actionboard-cli`.
 
 You run inside an agent session with no interactive terminal, so the CLI cannot prompt.
 Ask the user in the conversation and pass their answers as flags, exactly as below.

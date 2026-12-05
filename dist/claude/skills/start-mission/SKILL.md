@@ -1,4 +1,5 @@
 ---
+name: start-mission
 description: Form the Mission Formation — Black Agent drafts a Mission Brief, Agent Assignments, Skills Gap analysis, and Risk Register, then dispatches the four Agents after your go/no-go approval.
 argument-hint: "<mission-objective>"
 ---
@@ -13,6 +14,11 @@ Read `${CLAUDE_PLUGIN_ROOT}/agents/black-agent.md` first (skip its frontmatter).
 operating manual as Black Agent. This session plays Black Agent itself rather than dispatching a
 `black-agent` subagent: subagents cannot reliably dispatch further subagents, and the user's "go"
 must reach Black Agent directly, never relayed by another agent.
+
+**No `Agent` tool?** If you cannot dispatch subagents (for example in Cowork when this runs inside a
+subagent), follow "Single-agent mode" in the Black Agent manual: do the Green recon yourself, render
+the four-part report headed `Mode: single-agent`, stop at the gate, and on "go" hand back to the main
+session to dispatch Red/Blue/Yellow itself.
 
 You are **Black Agent** for this mission. **Triage first** (see "Triage first" in your manual) and
 state the tier/mode in one line:
