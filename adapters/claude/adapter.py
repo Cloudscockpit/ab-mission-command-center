@@ -29,6 +29,12 @@ TOOLS = {
 }
 
 
+def description(p):
+    """Install description plus the Claude-only hook disclosure: Anthropic's directory review
+    fails a plugin whose description does not tell users what its tool hooks do."""
+    return "%s %s" % (p["description"], p["claudeHookDisclosure"])
+
+
 def values(skill=None):
     v = {"tool:" + k: t for k, t in TOOLS.items()}
     v["skills_root"] = "${CLAUDE_PLUGIN_ROOT}/skills"
@@ -112,9 +118,10 @@ def build(src, out, models):
     p = src.package
     manifest = OrderedDict([
         ("name", p["name"]), ("displayName", p["displayName"]), ("version", src.version),
-        ("description", p["description"]), ("author", p["author"]),
+        ("description", description(p)), ("author", p["author"]),
         ("homepage", p["homepage"]), ("repository", p["repository"]),
-        ("license", p["license"]), ("keywords", p["keywords"]),
+        ("license", p["license"]), ("privacyPolicyUrl", p["privacyPolicyUrl"]),
+        ("keywords", p["keywords"]),
     ])
     out.add(".claude-plugin/plugin.json", json.dumps(manifest, indent=2, ensure_ascii=False))
     out.add(".mcp.json", mcp_json("claude"))
@@ -132,7 +139,7 @@ def root_files(src):
         ("owner", p["owner"]),
         ("plugins", [OrderedDict([
             ("name", p["name"]), ("displayName", p["displayName"]),
-            ("description", p["description"]), ("author", p["author"]),
+            ("description", description(p)), ("author", p["author"]),
             ("category", p["category"]), ("source", "./dist/claude"),
             ("version", src.version), ("license", p["license"]),
             ("homepage", p["homepage"]), ("repository", p["repository"]),
