@@ -25,17 +25,29 @@ def _edge_auth_token(bearer_token, opener=None):
 def edge_http(settings, path, payload, opener=None, timeout=60):
     """POST JSON to an edge proxy route with the main-pool token."""
     from .auth import ensure_main_token
+    from .common import edge_identity_mode
     main_token = ensure_main_token(settings, interactive=False, opener=opener)
-    req = urllib.request.Request(
-        settings["edge_proxy"] + path,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={
+    body = json.dumps(payload).encode("utf-8")
+    if edge_identity_mode(settings):
+        from .aws_auth import edge_identity_headers
+        headers = {
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": "ActionBoard-CLI/1.2",
+        }
+        headers.update(edge_identity_headers(settings, settings["edge_proxy"] + path, body, headers))
+    else:
+        headers = {
             "Content-Type": "application/json",
             "Accept": "application/json",
             "User-Agent": "ActionBoard-CLI/1.2",
             "X-Edge-Auth": "Bearer %s" % main_token,
             "Authorization": "Bearer %s" % main_token,
-        },
+        }
+    req = urllib.request.Request(
+        settings["edge_proxy"] + path,
+        data=body,
+        headers=headers,
         method="POST",
     )
     open_fn = opener or urllib.request.urlopen
@@ -55,6 +67,33 @@ def edge_http(settings, path, payload, opener=None, timeout=60):
         return json.loads(raw)
     except ValueError:
         raise RuntimeError("edge proxy %s returned non-JSON: %s" % (path, raw[:200]))
+
+
+def edge_post_status(settings, path, payload, opener=None, timeout=60):
+    """POST JSON to a backend route with the mode's own headers; returns (HTTP status, parsed JSON or {})."""
+    from .aws_auth import edge_identity_headers
+    body = json.dumps(payload).encode("utf-8")
+    headers = {"Content-Type": "application/json", "Accept": "application/json", "User-Agent": "ActionBoard-CLI/1.2"}
+    url = settings["edge_proxy"] + path
+    headers.update(edge_identity_headers(settings, url, body, headers))
+    req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    open_fn = opener or urllib.request.urlopen
+    try:
+        with open_fn(req, timeout=timeout) as resp:
+            status, raw = getattr(resp, "status", 200), resp.read().decode("utf-8")
+    except urllib.error.HTTPError as exc:
+        status = exc.code
+        try:
+            raw = exc.read().decode("utf-8", errors="replace")
+        except Exception:
+            raw = ""
+    except (urllib.error.URLError, OSError) as exc:
+        raise RuntimeError("edge backend %s network error: %s" % (path, getattr(exc, "reason", exc)))
+    try:
+        parsed = json.loads(raw)
+    except ValueError:
+        parsed = {}
+    return status, parsed if isinstance(parsed, dict) else {}
 
 
 def edge_presign(settings, bucket, key, method, opener=None, expires_in=900, region=None):
@@ -114,15 +153,22 @@ def graphql_request(endpoint, api_key, query, variables=None, bearer_token=None,
         "Accept": "application/json",
         "User-Agent": "ActionBoard-CLI/1.2",
     }
+    from .common import _EDGE_CONTEXT
+    from .common import edge_identity_mode
+    ctx = _EDGE_CONTEXT.get("settings")
+    identity_mode = bool(ctx) and edge_identity_mode(ctx) and endpoint == (ctx.get("edge_proxy") or "") + "/graphql"
     if api_key:
         headers["x-api-key"] = api_key
-    if bearer_token:
+    if bearer_token and not identity_mode:
         headers["Authorization"] = "Bearer %s" % bearer_token
         if not api_key:
             headers["X-Edge-Auth"] = "Bearer %s" % _edge_auth_token(bearer_token, opener=opener)
 
     payload = {"query": query, "variables": variables or {}}
     body = json.dumps(payload).encode("utf-8")
+    if identity_mode:
+        from .aws_auth import edge_identity_headers
+        headers.update(edge_identity_headers(ctx, endpoint, body, headers))
     req = urllib.request.Request(endpoint, data=body, headers=headers, method="POST")
     open_fn = opener or urllib.request.urlopen
 
@@ -188,6 +234,10 @@ _PAGE_CAP = 50  # pages per listing; stops a server that keeps returning a nextT
 def fetch_my_profile(settings, main_token, opener=None):
     """The signed-in user's ActionAssist Profile (None when the account has none). Takes the main access token."""
     from .operations import QUERY_GET_MY_PROFILE
+    from .common import edge_identity_mode
+    if edge_identity_mode(settings):
+        from .auth import identity_profile_id
+        return {"profileId": identity_profile_id(settings, opener=opener)}
     data = graphql_request(settings["endpoint"], settings["api_key"], QUERY_GET_MY_PROFILE, None,
                            bearer_token=main_token, opener=opener)
     return data.get("assistprofile_getMyProfile")

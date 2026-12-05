@@ -199,3 +199,44 @@ def save_config_json(path, data):
 _EDGE_CONTEXT = {}
 
 
+# Edge backend modes (ACTIONBOARD_EDGE_AUTH). `cognito` is the default once a backend is set.
+EDGE_AUTH_MODES = ("cognito", "iam", "agentcore-jwt")
+
+
+# Modes in which the plugin sends no ActionBoard tokens and skips its own Pod token exchange.
+EDGE_IDENTITY_MODES = ("iam", "agentcore-jwt")
+
+
+# Returned in place of a token in those modes. It is not a credential and is never sent anywhere.
+EDGE_IDENTITY_PLACEHOLDER = "edge-caller-identity"
+
+
+def normalize_https_base(url):
+    """Return `url` as an https base URL without a trailing slash, or None when it is not acceptable.
+
+    Only https is accepted, with a host, no user info, no query and no fragment.
+    """
+    import urllib.parse
+    text = (url or "").strip()
+    if not text:
+        return None
+    try:
+        parts = urllib.parse.urlsplit(text)
+        host = parts.hostname
+        parts.port  # raises ValueError on a bad port
+    except ValueError:
+        return None
+    if parts.scheme != "https" or not host or parts.username or parts.password or parts.query or parts.fragment:
+        return None
+    return urllib.parse.urlunsplit(("https", parts.netloc, parts.path.rstrip("/"), "", ""))
+
+
+def edge_mode(settings):
+    """The auth mode in force (`cognito`, `iam`, `agentcore-jwt`), or "" for the unchanged edge."""
+    return (settings or {}).get("edge_auth") or ""
+
+
+def edge_identity_mode(settings):
+    return edge_mode(settings) in EDGE_IDENTITY_MODES
+
+

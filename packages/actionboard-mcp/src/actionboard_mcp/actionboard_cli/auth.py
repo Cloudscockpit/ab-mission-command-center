@@ -33,6 +33,64 @@ def token_is_valid(token, skew_seconds=60):
     return True
 
 
+def _origin_of(url):
+    """(scheme, host, port, path) of a URL with defaults filled in, or None when it cannot be read."""
+    import urllib.parse
+    try:
+        parts = urllib.parse.urlsplit((url or "").strip())
+        host = (parts.hostname or "").lower()
+        if not host:
+            return None
+        port = parts.port or (443 if parts.scheme.lower() == "https" else 80)
+        return (parts.scheme.lower(), host, port, parts.path.rstrip("/"))
+    except ValueError:
+        return None
+
+
+def _resolve_edge_backend(cfg, creds):
+    """Pick the AWS edge backend and auth mode; returns ("", "") when neither is set (the unchanged edge).
+
+    ACTIONBOARD_EDGE_BACKEND wins, then `edge_backend` in config.json, then the credentials file. The
+    config.json key is a project file, so it is honoured only for a host the user already trusts in the
+    credentials file; `edge_auth` in config.json follows the same rule. The mode defaults to `cognito`.
+    """
+    from .common import EDGE_AUTH_MODES
+    from .common import fail
+    from .common import normalize_https_base
+    from .common import warn
+    env_backend = (os.environ.get("ACTIONBOARD_EDGE_BACKEND") or "").strip()
+    env_auth = (os.environ.get("ACTIONBOARD_EDGE_AUTH") or "").strip().lower()
+    cred_backend = (creds.get("edge_backend") or "").strip()
+    cfg_backend = (cfg.get("edge_backend") or "").strip() if isinstance(cfg.get("edge_backend"), str) else ""
+    cfg_auth = (cfg.get("edge_auth") or "").strip().lower() if isinstance(cfg.get("edge_auth"), str) else ""
+
+    trusted_origin = _origin_of(cred_backend)
+    cfg_trusted = bool(cfg_backend and trusted_origin and _origin_of(cfg_backend) == trusted_origin)
+    if cfg_backend and not cfg_trusted:
+        warn("ignoring edge_backend in the project config: it is not the scheme, host, port and path saved in "
+             "your credentials file.")
+
+    raw = env_backend or (cfg_backend if cfg_trusted else "") or cred_backend
+    if not raw:
+        if env_auth:
+            fail("ACTIONBOARD_EDGE_AUTH is set but ACTIONBOARD_EDGE_BACKEND is not. Set the backend URL too.")
+        return "", ""
+    if os.environ.get("ACTIONBOARD_EDGE_PROXY_URL", "").strip():
+        fail("ACTIONBOARD_EDGE_BACKEND (or edge_backend) and ACTIONBOARD_EDGE_PROXY_URL are both set. "
+             "Unset one of them.")
+    backend = normalize_https_base(raw)
+    if not backend:
+        fail("the edge backend must be an https:// URL with a host (no user info, query or fragment).")
+
+    backend_trusted = bool(env_backend) or cfg_trusted or bool(cred_backend)
+    mode = env_auth or (cfg_auth if cfg_trusted else "") or (creds.get("edge_auth") or "").strip().lower() or "cognito"
+    if cfg_auth and not (cfg_trusted or env_auth) and backend_trusted:
+        warn("ignoring edge_auth in the project config: its edge_backend is not trusted in your credentials file.")
+    if mode not in EDGE_AUTH_MODES:
+        fail("unknown edge auth mode %r; choose one of: %s." % (mode, ", ".join(EDGE_AUTH_MODES)))
+    return backend, mode
+
+
 def resolve_settings(cred_path=None, config_path=".actionboard/config.json", args=None):
     from .common import DEFAULT_COGNITO_CLIENT_ID
     from .common import DEFAULT_COGNITO_DOMAIN
@@ -73,7 +131,13 @@ def resolve_settings(cred_path=None, config_path=".actionboard/config.json", arg
     )
     explicit_edge = os.environ.get("ACTIONBOARD_EDGE_PROXY_URL") or creds.get("edge_proxy_url")
     edge_proxy = ""
-    if getattr(args, "api_key", None) is None and (explicit_edge or not api_key):
+    edge_backend, edge_auth = _resolve_edge_backend(cfg, creds)
+    if edge_backend:
+        # The AWS edge backend replaces the proxy and never uses an AppSync API key.
+        edge_proxy = edge_backend
+        endpoint = edge_proxy + "/graphql"
+        api_key = None
+    elif getattr(args, "api_key", None) is None and (explicit_edge or not api_key):
         # No API key needed: route through the edge proxy. A configured API key keeps the old direct mode.
         edge_proxy = (explicit_edge or DEFAULT_EDGE_PROXY_URL).strip().rstrip("/")
         endpoint = edge_proxy + "/graphql"
@@ -111,6 +175,8 @@ def resolve_settings(cred_path=None, config_path=".actionboard/config.json", arg
         "endpoint": endpoint,
         "api_key": api_key,
         "edge_proxy": edge_proxy,
+        "edge_backend": edge_backend,
+        "edge_auth": edge_auth,
         "s3_region": s3_region,
         "s3_bucket": s3_bucket,
         "s3_prefix": s3_prefix,
@@ -246,6 +312,7 @@ def login_with_browser(settings, provider=None, open_browser=True, timeout=300, 
     from .api import graphql_request
     from .operations import MUTATION_EXCHANGE_SOCIAL_SESSION_KEY
 
+    edge_login = (settings.get("edge_auth") == "cognito" and bool(settings.get("edge_backend")))
     port, servers = _login_listeners(ports or BROWSER_LOGIN_PORTS)
     if not servers:
         fail("browser login needs a free localhost port (%s). Close the app using it, or run "
@@ -263,13 +330,14 @@ def login_with_browser(settings, provider=None, open_browser=True, timeout=300, 
             if url.path != "/actionboard-cli/callback":
                 self._reply(404, "Not found.")
                 return
-            if not secrets.compare_digest(query.get("nonce", [""])[0], nonce):
+            got_nonce = query.get("nonce", [""])[0] or (query.get("state", [""])[0] if edge_login else "")
+            if not secrets.compare_digest(got_nonce, nonce):
                 # Not this login attempt (stale tab or a forged link); keep waiting for the real one.
                 self._reply(400, "This sign-in link does not belong to the running ActionBoard CLI login. Start the login again.")
                 return
             if not done.is_set():
                 result["key"] = query.get("authorization-code", [""])[0]
-                result["cli_code"] = query.get("cli-code", [""])[0]
+                result["cli_code"] = query.get("cli-code", [""])[0] or (query.get("code", [""])[0] if edge_login else "")
                 result["error"] = query.get("error", [""])[0]
                 done.set()
             if result.get("key") or result.get("cli_code"):
@@ -307,7 +375,13 @@ def login_with_browser(settings, provider=None, open_browser=True, timeout=300, 
     verifier = secrets.token_urlsafe(32)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest()).decode("ascii").rstrip("=")
     login_url = settings.get("cli_login_url") or ""
-    if login_url and not provider:
+    if edge_login:
+        # The edge backend's own login: the page takes the PKCE challenge, the nonce as `state` and the
+        # localhost port, and redirects back with a one-time code redeemed at <backend>/auth/exchange.
+        login_url = settings["edge_backend"]
+        auth_url = login_url + "/auth/login?" + urllib.parse.urlencode(
+            {"code_challenge": challenge, "state": nonce, "port": port, "intent": "signin"})
+    elif login_url and not provider:
         auth_url = login_url + "/cli?" + urllib.parse.urlencode({"port": port, "nonce": nonce, "challenge": challenge})
 
     threads = []
@@ -334,7 +408,10 @@ def login_with_browser(settings, provider=None, open_browser=True, timeout=300, 
     if result.get("cli_code"):
         if not login_url:
             fail("browser login failed: received a sign-in page code but no sign-in page is configured")
-        res = _redeem_cli_code(login_url, result["cli_code"], verifier, opener=opener)
+        if edge_login:
+            res = _redeem_cli_code(login_url, result["cli_code"], verifier, opener=opener, path="/auth/exchange")
+        else:
+            res = _redeem_cli_code(login_url, result["cli_code"], verifier, opener=opener)
         if not res.get("success"):
             fail("browser login failed: %s" % (res.get("message") or "the sign-in code was rejected or expired"))
         return store_auth_result(settings, res, opener=opener)
@@ -353,12 +430,12 @@ def login_with_browser(settings, provider=None, open_browser=True, timeout=300, 
     return store_auth_result(settings, res, opener=opener)
 
 
-def _redeem_cli_code(login_url, code, verifier, opener=None):
+def _redeem_cli_code(login_url, code, verifier, opener=None, path="/api/cli/exchange"):
     """POST the one-time code and PKCE verifier to the sign-in page; returns an auth_login-shaped dict."""
     import urllib.error
     import urllib.request
     req = urllib.request.Request(
-        login_url + "/api/cli/exchange",
+        login_url + path,
         data=json.dumps({"code": code, "verifier": verifier}).encode("utf-8"),
         headers={"Content-Type": "application/json", "Accept": "application/json", "User-Agent": "ActionBoard-CLI/1.2"},
         method="POST",
@@ -378,7 +455,12 @@ def _redeem_cli_code(login_url, code, verifier, opener=None):
         res = json.loads(raw)
     except ValueError:
         return {"success": False, "message": "sign-in page returned an unexpected response"}
-    return res if isinstance(res, dict) else {"success": False, "message": "unexpected response"}
+    if not isinstance(res, dict):
+        return {"success": False, "message": "unexpected response"}
+    if path == "/auth/exchange" and isinstance(res.get("tokens"), dict) and "data" not in res:
+        # The edge backend returns {tokens, user}; store_auth_result reads an auth_login-shaped envelope.
+        return {"success": True, "data": {"tokens": res["tokens"], "user": res.get("user") or {}}}
+    return res
 
 
 def store_auth_result(settings, res, email_hint=None, opener=None):
@@ -533,6 +615,11 @@ def session_expired_message(creds, reason):
 def ensure_main_token(settings, interactive=True, opener=None):
     from .common import fail
     from .common import info
+    from .common import edge_identity_mode
+    from .common import EDGE_IDENTITY_PLACEHOLDER
+    if edge_identity_mode(settings):
+        # iam and agentcore-jwt callers are identified by the backend, not by an ActionBoard token.
+        return EDGE_IDENTITY_PLACEHOLDER
     env_token = os.environ.get("ACTIONBOARD_ACCESS_TOKEN")
     if env_token:
         return env_token
@@ -567,6 +654,28 @@ def ensure_main_token(settings, interactive=True, opener=None):
     )
 
 
+def identity_profile_id(settings, opener=None):
+    """The profile ID of the linked caller in `iam` and `agentcore-jwt` modes, from Auth_me through the backend.
+
+    Cached in memory for the process only; it is never written to the credentials file.
+    """
+    from .common import _EDGE_CONTEXT
+    from .common import fail
+    from .operations import QUERY_ME
+    from .api import graphql_request
+    cache = _EDGE_CONTEXT.setdefault("identity_profile", {})
+    key = settings.get("edge_backend") or ""
+    if cache.get(key):
+        return cache[key]
+    data = graphql_request(settings["endpoint"], settings["api_key"], QUERY_ME, opener=opener)
+    user = ((data.get("auth_me") or {}).get("data") or {}).get("user") or {}
+    profile_id = user.get("profileId")
+    if not profile_id:
+        fail("the edge backend did not return a profile ID for this caller. Check that the caller is linked.")
+    cache[key] = profile_id
+    return profile_id
+
+
 def fetch_my_pods(settings, main_token, opener=None):
     from .operations import QUERY_MY_PODS
     from .common import fail
@@ -590,6 +699,12 @@ def ensure_pod_id_token(settings, main_token, pod_id, pod_hostname=None, opener=
     from .common import fail
     from .api import graphql_request
     from .common import save_credentials
+    from .common import edge_identity_mode
+    from .common import EDGE_IDENTITY_PLACEHOLDER
+    if edge_identity_mode(settings):
+        # The backend does the Pod token exchange; the plugin only names the Pod (X-Edge-Pod-Id).
+        settings["edge_pod_id"] = pod_id
+        return EDGE_IDENTITY_PLACEHOLDER
     cached_tok = get_cached_pod_id_token(settings, pod_id)
     if cached_tok:
         return cached_tok
