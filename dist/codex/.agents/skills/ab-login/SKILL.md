@@ -13,6 +13,13 @@ configures on install. Tokens are cached and the server tries to renew them when
 refuses to renew sessions that started with Google or LinkedIn sign-in, so those last about an
 hour and the user signs in again after that.
 
+Backend note: by default the tools use the current ActionBoard edge. If the user's environment sets
+`ACTIONBOARD_EDGE_BACKEND` (with `ACTIONBOARD_EDGE_AUTH` as `cognito`, `iam` or `agentcore-jwt`), or
+`actionboard-cli configure --edge-backend` saved one, sign-in goes through that AWS backend instead and
+works the same way. In `iam` and `agentcore-jwt` mode there is no browser sign-in: the caller's AWS
+role or JWT identifies it, and it needs a link made by a signed-in user (see `docs/edge-auth/callers.md`
+in the plugin repository). Never set or change these settings for the user without being asked.
+
 If no `ab_*` tools are available, the `actionboard` MCP server is not running: tell the user it
 needs [uv](https://docs.astral.sh/uv/) (`uvx`) and a restart of this agent session, then stop.
 

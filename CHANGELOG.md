@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- An opt-in AWS auth backend for the plugin, with no change to the default (`infra/edge-auth/`).
+  It is a CDK app in TypeScript: two Lambda Web Functions (`nodejs24.x`) behind CloudFront, a login
+  page, a KMS-encrypted link table, and S3 presigning with per-request STS sessions. The current
+  edge keeps serving every user. Setting `ACTIONBOARD_EDGE_BACKEND` and `ACTIONBOARD_EDGE_AUTH`
+  (or `actionboard-cli configure --edge-backend`, `--edge-auth`) selects it. Both set together with
+  `ACTIONBOARD_EDGE_PROXY_URL` is an error.
+- Three plugin modes. `cognito` signs people in through the backend's login page. `iam` signs
+  requests with SigV4 and a short-lived `sts:GetCallerIdentity` proof, for IAM roles and AgentCore
+  execution roles. `agentcore-jwt` sends a Cognito JWT from `ACTIONBOARD_EDGE_JWT`. In the last two
+  the backend acts for a profile only through a link that a signed-in user creates at `/auth/links`,
+  which expires after 30 days and can be revoked. A new link is pending until the role or agent confirms it with the one-time code the page shows, using the new command `actionboard-cli edge confirm-link`, so a user cannot link a role they do not control. The new optional extra `actionboard-mcp[aws]`
+  reads AWS credentials through botocore for `iam` mode.
+- Docs in `docs/edge-auth/`: route contract, architecture, caller setup, deploy and rollback
+  runbook, cutover plan and threat model, plus ADR 0002.
+
 ## 1.4.2 — 2026-12-01
 
 ### Added
