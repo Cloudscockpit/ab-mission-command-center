@@ -8,7 +8,7 @@ Offline groups (default; must run logged out):
   C  the companion CLIs (ab, actionboard-cli)
   S  the sandbox around it: filesystem confinement and egress rules
 Live group (AB_LIVE=1, after `ab login` inside the sandbox; read-only tools only):
-  L  needs AB_LIVE_POD and AB_LIVE_BOARD
+  L  needs AB_LIVE_POD and AB_LIVE_BOARD (L11 checks that the credentials file holds a profile_id, without printing it)
 
 usage: sandbox_acceptance.py <venv-bin-dir> <project-dir>
 Writes acceptance-result.json (or live-result.json) next to <project-dir> and exits 1 if any check failed.
@@ -336,6 +336,21 @@ def live_checks():
         check("L9", "ab_list_assigned (read-only) answers", not err,
               ("missions=%s" % len((assigned or {}).get("missions", []))) if not err else assigned)
         check("L10", "stdout carried only JSON-RPC", not c.stray, c.stray[:3])
+
+        # L11 (edge auth backend): sign-in through the web login page must leave a non-empty profile ID in the
+        # credentials file. Only presence is checked; the value is never read into a message or printed.
+        with_profile = []
+        for path in creds:
+            try:
+                with open(path) as fh:
+                    saved_creds = json.load(fh)
+            except (OSError, ValueError):
+                continue
+            value = saved_creds.get("profile_id")
+            if isinstance(value, str) and value.strip():
+                with_profile.append(path)
+        check("L11", "credentials file holds a non-empty profile_id after sign-in", bool(with_profile),
+              "profile_id present in %d of %d credentials file(s)" % (len(with_profile), len(creds)))
     finally:
         c.close()
 
