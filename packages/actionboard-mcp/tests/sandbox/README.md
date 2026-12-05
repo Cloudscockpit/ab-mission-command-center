@@ -102,5 +102,5 @@ openshell sandbox delete $N
 
 ## Last result
 
-2026-12-05, OpenShell 0.0.110, base image Python 3.14.3 on linux-aarch64, server built from `release/v1.4.2`
-at `f878ab1`: offline 29 of 30 (S11 only) plus S10 from the host; live 10 of 10.
+2026-12-05, OpenShell 0.0.110, base image Python 3.14.3 on linux-aarch64, server built from the `v1.4.2`
+release (`b73c9ab`): offline 29 of 30 (S11 only) plus S10 from the host; live 10 of 10.
