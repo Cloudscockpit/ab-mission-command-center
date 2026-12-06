@@ -116,6 +116,19 @@ The main design fact: the backend stores one encrypted Cognito refresh token per
 |---|---|---|
 | A project file points the plugin at an attacker's backend (S10) | `edge_backend` and `edge_auth` in `.actionboard/config.json` are honored only when the URL's scheme, host, port and path equal the backend saved in the user's credentials file. Otherwise the plugin ignores them and says so. | Mitigated. |
 | A confirmation code leaks through the shell | `edge confirm-link` reads the code from standard input or `--code`, and prints only success or the error code. | Mitigated. Prefer standard input. |
+| The site table (`EDGE_BACKENDS`) sends a user to the wrong backend | The URLs are hard-coded in the plugin, never read from a project file; `ACTIONBOARD_EDGE_REGION` and `--edge-region` resolve only through that table, and the project-file trust rule above is unchanged. | Mitigated. |
+
+### The AppSync API key (Interface I8)
+
+The ActionBoard AppSync APIs authorize with an API key only, so the backend attaches `x-api-key` to every call it forwards, including the anonymous sign-in calls that carry no user token.
+
+| Threat | Mitigation | Status |
+|---|---|---|
+| The key leaks through the template, the revision environment, logs or responses | The key lives only in `AppSyncApiKeySecret`; the template has no value, the environment holds only the ARN, errors are fixed codes and nothing logs it. Only the backend role can read the secret. | Mitigated, tested. |
+| Parser differential on the anonymous path: a document the backend's classifier reads as a sign-in, but in which AppSync also finds another field (for example after a comment ended by `\r`, or around an escaped `\"""`), would run that field with the API key | The client's document is never forwarded on the anonymous path. The backend sends its own copy of the one matching sign-in document (identical to the plugin's `operations.py`, checked by a test) with only that operation's variable. The classifier also follows the spec for `\r` line terminators and `\"""` escapes. | Mitigated, tested. |
+| The same differential on signed-in paths | Signed-in documents are forwarded as written, with the caller's own token; a hidden field runs with that caller's identity only, so it grants nothing the caller does not already have. The classifier fixes above apply. | Accepted. |
+| A persistent 401 drives Secrets Manager reads at the request rate | Forced re-reads happen at most once every ten seconds; normal reads are cached for five minutes. | Mitigated. |
+| The key expires (AppSync keys last at most 365 days) | Runbook section 3: rotate in AppSync, put the new key in the secret before deleting the old one. | Operational. |
 
 ## Residual risk summary
 

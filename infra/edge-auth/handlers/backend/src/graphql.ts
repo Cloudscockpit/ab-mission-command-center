@@ -31,14 +31,21 @@ export function rootFields(doc: string): string[] | null {
   while (i < n) {
     const c = doc[i]!;
     if (c === "#") {
-      while (i < n && doc[i] !== "\n") i++;
+      // A comment ends at any line terminator: \n, \r or \r\n (GraphQL spec, LineTerminator).
+      while (i < n && doc[i] !== "\n" && doc[i] !== "\r") i++;
       continue;
     }
     if (c === '"') {
       if (doc.startsWith('"""', i)) {
-        const end = doc.indexOf('"""', i + 3);
-        if (end < 0) return null;
-        i = end + 3;
+        // A block string ends at the first """ that is not the escape \""".
+        let from = i + 3;
+        for (;;) {
+          const end = doc.indexOf('"""', from);
+          if (end < 0) return null;
+          if (doc[end - 1] === "\\") { from = end + 3; continue; }
+          i = end + 3;
+          break;
+        }
       } else {
         i++;
         while (i < n && doc[i] !== '"') {
@@ -102,6 +109,43 @@ export function rootFields(doc: string): string[] | null {
   }
   if (depth !== 0 || paren !== 0 || !sawBrace) return null;
   return out;
+}
+
+// The sign-in documents the plugin sends (packages/actionboard-mcp/.../operations.py), keyed by root field. An
+// anonymous request is never forwarded as written: the backend sends its own copy of the one matching document,
+// with only that operation's variable, because those calls carry the AppSync API key and no user token. A parser
+// difference between rootFields() and AppSync therefore cannot smuggle another field into an anonymous call.
+const TOKENS = "tokens { accessToken idToken refreshToken expiresIn tokenType }";
+const USER = "user { profileId userId email name }";
+const SIGNIN: Record<string, { query: string; operationName: string; variable: string }> = {
+  auth_login: {
+    operationName: "Auth_login",
+    variable: "input",
+    query: `mutation Auth_login($input: Auth_LoginInput!) { auth_login(input: $input) { success message data { ${TOKENS} ${USER} } } }`,
+  },
+  auth_exchangesocialsessionkey: {
+    operationName: "Auth_exchangeSocialSessionKey",
+    variable: "key",
+    query: `mutation Auth_exchangeSocialSessionKey($key: String!) { auth_exchangeSocialSessionKey(key: $key) { success message data { ${TOKENS} ${USER} } } }`,
+  },
+  auth_refreshtoken: {
+    operationName: "Auth_refreshToken",
+    variable: "input",
+    query: `mutation Auth_refreshToken($input: Auth_RefreshTokenInput!) { auth_refreshToken(input: $input) { success message data { ${TOKENS} } } }`,
+  },
+};
+
+/**
+ * The fixed request to send for an anonymous sign-in document, or null unless `doc` names exactly one sign-in
+ * field. Only the operation's own variable is kept; everything else the client sent is dropped.
+ */
+export function signinRequest(doc: string, variables: unknown): { query: string; operationName: string; variables: Record<string, unknown> } | null {
+  const fields = rootFields(doc);
+  if (!fields || fields.length !== 1) return null;
+  const op = SIGNIN[fields[0]!.toLowerCase()];
+  if (!op) return null;
+  const vars = variables && typeof variables === "object" && !Array.isArray(variables) ? (variables as Record<string, unknown>) : {};
+  return { query: op.query, operationName: op.operationName, variables: op.variable in vars ? { [op.variable]: vars[op.variable] } : {} };
 }
 
 /** Classify a document. Returns null when it mixes classes or cannot be parsed. */

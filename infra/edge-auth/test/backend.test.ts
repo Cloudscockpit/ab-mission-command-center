@@ -8,7 +8,7 @@ import { createServer, type Server } from 'node:http';
 import { after, beforeEach, describe, test } from 'node:test';
 import { createApp, parseArn, secretApiKeySource, type Deps } from '../handlers/backend/src/app.js';
 import { loadConfig, type Config } from '../handlers/backend/src/config.js';
-import { classify, rootFields } from '../handlers/backend/src/graphql.js';
+import { classify, rootFields, signinRequest } from '../handlers/backend/src/graphql.js';
 import { build, resourcesOfType } from './helpers.js';
 
 const NOW = Date.UTC(2026, 11, 5, 12, 0, 0);
@@ -1133,5 +1133,84 @@ describe('Interface I8: secretApiKeySource', () => {
 
   test('surrounding whitespace is trimmed', async () => {
     assert.equal(await secretApiKeySource(ARN, sm([`  ${API_KEY}\n`]), () => NOW)(false), API_KEY);
+  });
+});
+
+describe('anonymous sign-in sends only the backend\'s own documents (security review, parser differential)', () => {
+  const pluginOps = (() => {
+    const src = fs.readFileSync(new URL('../../../packages/actionboard-mcp/src/actionboard_mcp/actionboard_cli/operations.py', import.meta.url), 'utf8');
+    const out: Record<string, string> = {};
+    for (const m of src.matchAll(/^(MUTATION_[A-Z_]+) = """([\s\S]*?)"""/gm)) out[m[1]!] = m[2]!.replace(/\s+/g, ' ').trim();
+    return out;
+  })();
+  const norm = (s: string) => s.replace(/\s+/g, ' ').trim();
+
+  test('the fixed documents match the plugin\'s operations.py exactly (whitespace aside)', () => {
+    assert.equal(norm(signinRequest(SIGNIN, {})!.query), pluginOps.MUTATION_LOGIN);
+    assert.equal(norm(signinRequest('mutation { auth_exchangeSocialSessionKey(key: "k") { success } }', {})!.query), pluginOps.MUTATION_EXCHANGE_SOCIAL_SESSION_KEY);
+    assert.equal(norm(signinRequest('mutation { auth_refreshToken(t: "x") { success } }', {})!.query), pluginOps.MUTATION_REFRESH);
+  });
+
+  test('the client document, extra variables and operationName never reach AppSync', async () => {
+    const res = await post('/graphql', { query: 'mutation Evil($input: X!, $other: Y) { auth_login(input: $input) { success hiddenField } }', variables: { input: { email: 'e' }, other: 'drop-me' }, operationName: 'Evil' });
+    assert.equal(res.status, 200);
+    const seen = ctx.appsync.at(-1)!;
+    assert.equal(norm(seen.query), pluginOps.MUTATION_LOGIN);
+    assert.deepEqual(seen.variables, { input: { email: 'e' } });
+    assert.ok(!seen.query.includes('hiddenField'));
+    assert.equal(seen.key, API_KEY, 'the key is still sent, with the fixed document');
+  });
+
+  test('a field hidden after a \\r-terminated comment is seen, so the mixed document is refused', async () => {
+    const smuggled = 'mutation { auth_login(input: {}) { success } # note\r pods_getMyPods { success }\n }';
+    assert.deepEqual(rootFields(smuggled), ['auth_login', 'pods_getMyPods']);
+    assert.equal(await status(post('/graphql', { query: smuggled })), 400);
+    assert.equal(ctx.appsync.length, 0);
+  });
+
+  test('an escaped \\""" does not end a block string early', () => {
+    const doc = 'mutation { auth_login(input: { note: """ a \\""" b """ }) { success } }';
+    assert.deepEqual(rootFields(doc), ['auth_login']);
+    const hiding = 'mutation { auth_login(input: { note: """ \\""" """ }) { success } pods_getMyPods { x } }';
+    assert.deepEqual(rootFields(hiding), ['auth_login', 'pods_getMyPods']);
+    assert.equal(classify(hiding), null);
+  });
+
+  test('signinRequest refuses anything but exactly one sign-in field', () => {
+    assert.equal(signinRequest('mutation { auth_login(i: 1) { s } auth_refreshToken(i: 1) { s } }', {}), null);
+    assert.equal(signinRequest(PODS, {}), null);
+    assert.equal(signinRequest('{ broken', {}), null);
+    assert.deepEqual(signinRequest(SIGNIN, ['x'])!.variables, {});
+    assert.deepEqual(signinRequest('mutation { auth_exchangeSocialSessionKey(key: "k") { success } }', { key: 'k1', input: 'drop' })!.variables, { key: 'k1' });
+  });
+});
+
+describe('secretApiKeySource: refresh ordering and rate (security review L4, L5)', () => {
+  const ARN = 'arn:aws:secretsmanager:us-east-1:000000000000:secret:appsync-key-AbCdEf';
+  const seq = (values: string[]) => {
+    const calls: number[] = [];
+    return { calls, async send() { calls.push(1); await new Promise((r) => setTimeout(r, 5)); return { SecretString: values.shift() }; } };
+  };
+
+  test('a refresh never reuses a read that started before it', async () => {
+    const s = seq([API_KEY, ROTATED_KEY]);
+    const get = secretApiKeySource(ARN, s, () => NOW);
+    const [before, refreshed] = await Promise.all([get(false), get(true)]);
+    assert.equal(before, API_KEY);
+    assert.equal(refreshed, ROTATED_KEY);
+    assert.equal(s.calls.length, 2);
+  });
+
+  test('forced reads happen at most once every ten seconds', async () => {
+    const clock = { now: NOW };
+    const s = seq([API_KEY, ROTATED_KEY, API_KEY, ROTATED_KEY]);
+    const get = secretApiKeySource(ARN, s, () => clock.now);
+    await get(false);
+    assert.equal(await get(true), ROTATED_KEY);
+    assert.equal(await get(true), ROTATED_KEY, 'second refresh inside ten seconds uses the cached value');
+    assert.equal(s.calls.length, 2);
+    clock.now += 10_000;
+    assert.equal(await get(true), API_KEY);
+    assert.equal(s.calls.length, 3);
   });
 });

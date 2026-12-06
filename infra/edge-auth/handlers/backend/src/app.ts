@@ -11,7 +11,7 @@ import { GetSecretValueCommand, SecretsManagerClient } from "@aws-sdk/client-sec
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { CognitoJwtVerifier } from "aws-jwt-verify";
 import type { Config } from "./config.js";
-import { classify } from "./graphql.js";
+import { classify, signinRequest } from "./graphql.js";
 
 // ---------------------------------------------------------------- dependency shapes
 
@@ -46,14 +46,25 @@ export interface Deps {
 
 const API_KEY_RE = /^[A-Za-z0-9_-]{8,256}$/;
 const API_KEY_CACHE_MS = 5 * 60_000;
+const API_KEY_REFRESH_MIN_MS = 10_000;
 
-/** Reads the AppSync API key from Secrets Manager, cached for five minutes, one read in flight at a time. */
+/**
+ * Reads the AppSync API key from Secrets Manager, cached for five minutes, one read in flight at a time. A forced
+ * refresh never reuses a read that started before it (that read may predate a rotation), and forced reads happen
+ * at most once every ten seconds, so callers hitting a persistent 401 cannot drive Secrets Manager at their rate.
+ */
 export function secretApiKeySource(secretArn: string, sm: Sender, now: () => number): (refresh: boolean) => Promise<string | null> {
   let cached: { value: string; until: number } | null = null;
   let inflight: Promise<string> | null = null;
+  let lastRefresh = Number.NEGATIVE_INFINITY;
   return async (refresh) => {
     if (!secretArn) return null;
     if (!refresh && cached && cached.until > now()) return cached.value;
+    if (refresh) {
+      if (cached && now() - lastRefresh < API_KEY_REFRESH_MIN_MS) return cached.value;
+      if (inflight) await inflight.catch(() => undefined);
+      lastRefresh = now();
+    }
     if (!inflight) {
       inflight = (async () => {
         const out = (await sm.send(new GetSecretValueCommand({ SecretId: secretArn }))) as { SecretString?: unknown };
@@ -510,7 +521,10 @@ export function createApp(deps: Deps): RequestListener {
     if (!caller) {
       ctx.caller = "anonymous";
       if (cls !== "anonymous") return deny("unauthenticated");
-      const r = await appsync(query, body.variables, body.operationName, null, null);
+      // The client's document is never forwarded on this path: it carries the API key and no user token.
+      const signin = signinRequest(query, body.variables);
+      if (!signin) return deny("bad_request", 400);
+      const r = await appsync(signin.query, signin.variables, signin.operationName, null, null);
       ctx.decision = "allow"; ctx.reason = "anonymous_signin";
       return sendJson(res, r.status, r.text);
     }
