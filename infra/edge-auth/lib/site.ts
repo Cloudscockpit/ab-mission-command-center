@@ -3,7 +3,7 @@
 // named by `-c edgeAuth:siteFile=deploy/<site>.local.json`, so nothing account-specific enters the repository.
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import type { App } from 'aws-cdk-lib';
+import { type App, DefaultStackSynthesizer } from 'aws-cdk-lib';
 
 /** Every context key a site file may set (the `edgeAuth:` prefix is implied). */
 export const SITE_KEYS = [
@@ -25,7 +25,18 @@ export const SITE_KEYS = [
   's3KeyPrefixes',
   'stsRegions',
   'crossAccountCallerPrincipals',
+  'fileAssetsBucketName',
 ] as const;
+
+/**
+ * The stack synthesizer for the site: the default one, unless the Region's CDK bootstrap was created with a custom
+ * asset bucket (`cdk bootstrap --bootstrap-bucket-name`), which the site file then names in `fileAssetsBucketName`
+ * (`${AWS::AccountId}` and `${AWS::Region}` are allowed, as in DefaultStackSynthesizer).
+ */
+export function synthesizerFor(app: App): DefaultStackSynthesizer | undefined {
+  const bucket = app.node.tryGetContext('edgeAuth:fileAssetsBucketName');
+  return typeof bucket === 'string' && bucket !== '' ? new DefaultStackSynthesizer({ fileAssetsBucketName: bucket }) : undefined;
+}
 
 /** Keys whose cdk.json value is a placeholder: a site file must set each of them. */
 export const REQUIRED_SITE_KEYS = [

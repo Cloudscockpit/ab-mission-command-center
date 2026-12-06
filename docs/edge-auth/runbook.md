@@ -41,6 +41,9 @@ One stack is deployed per ActionBoard site (`bd` in `ap-southeast-1`, `us` in `u
 | `s3KeyPrefixes` | Comma list of allowed key prefixes | Each should end in `/`. |
 | `crossAccountCallerPrincipals` | Optional array of cross-account callers | Exact IAM role ARNs or 12-digit account IDs, no wildcards (synth refuses them). Each entry adds a `lambda:InvokeWebFunctionEndpoint` statement for the backend endpoint to the one resource-based policy. Default empty. Pass it as JSON: `-c 'edgeAuth:crossAccountCallerPrincipals=["arn:aws:iam::111122223333:role/example-agent-role"]'`. |
 | `stsRegions` | Comma list of regional STS hosts the proof check may call | Regions of callers. |
+| `fileAssetsBucketName` | Optional. The CDK asset bucket of a Region bootstrapped with a custom bucket name | Check the `CDKToolkit` stack's `FileAssetsBucketName` parameter. When it is not the default, set this (for example `cdk-hnb659fds-assets-v2-${AWS::AccountId}-${AWS::Region}`); otherwise asset publishing fails with "exists, but we dont have access to it". |
+
+Empty values are left out of the revision environment, because Web Function environment values must be at least one character long; the handlers read a missing optional setting (such as `m2mClientIds`) as empty. Before each deploy, `cdk diff` must not print "Could not create a change set": that line means CloudFormation's early validation rejected the template.
 
 ## 3. Deploy
 

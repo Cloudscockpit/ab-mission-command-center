@@ -5,7 +5,8 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { after, describe, test } from 'node:test';
 import { App } from 'aws-cdk-lib';
-import { applySiteFile, REQUIRED_SITE_KEYS, SITE_KEYS } from '../lib/site.js';
+import { applySiteFile, REQUIRED_SITE_KEYS, SITE_KEYS, synthesizerFor } from '../lib/site.js';
+import { EdgeAuthStack } from '../lib/edge-auth-stack.js';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'edge-auth-site-'));
 after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -98,5 +99,18 @@ describe('per-site deploy settings', () => {
     assert.equal(example.account, '111122223333');
     for (const key of Object.keys(example)) assert.ok(key.startsWith('$') || (SITE_KEYS as readonly string[]).includes(key), key);
     assert.ok(applySiteFile(appWith(example)));
+  });
+
+  test('Wave 4 deploy regression: fileAssetsBucketName points asset publishing at a custom bootstrap bucket', () => {
+    assert.equal(synthesizerFor(new App({ context: cdkContext })), undefined, 'the default bootstrap bucket otherwise');
+    const app = appWith({ ...FULL, fileAssetsBucketName: 'cdk-hnb659fds-assets-v2-${AWS::AccountId}-${AWS::Region}' }, { 'edgeAuth:account': '111122223333' });
+    applySiteFile(app);
+    const c = (k: string) => String(app.node.getContext(`edgeAuth:${k}`));
+    new EdgeAuthStack(app, 'SiteSynth', { env: { account: c('account'), region: c('region') }, synthesizer: synthesizerFor(app) });
+    const asm = app.synth();
+    const assets = fs.readFileSync(path.join(asm.directory, 'SiteSynth.assets.json'), 'utf8');
+    assert.ok(assets.includes('cdk-hnb659fds-assets-v2-111122223333-ap-southeast-1'));
+    assert.ok(!/cdk-hnb659fds-assets-111122223333/.test(assets), 'the default bucket name is not used');
+    assert.throws(() => applySiteFile(appWith({ ...FULL, fileAssetsBucketName: 7 })), /expected a string/);
   });
 });

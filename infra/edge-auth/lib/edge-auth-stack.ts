@@ -333,7 +333,9 @@ export class EdgeAuthStack extends Stack {
         },
         serviceConfig: {
           executionRoleArn: role.roleArn,
-          environmentVariables: env,
+          // Revision environment values must be at least one character long, so an empty optional setting (for
+          // example m2mClientIds before an M2M client exists) is left out; the handlers read a missing one as empty.
+          environmentVariables: Object.fromEntries(Object.entries(env).filter(([, v]) => v !== '')),
           timeoutSeconds: 30,
           telemetryConfig: { loggingConfig: { logGroup: logGroup.logGroupName } },
         },

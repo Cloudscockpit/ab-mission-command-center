@@ -564,3 +564,23 @@ describe('Interface I8: the AppSync API key secret', () => {
     }
   });
 });
+
+describe('Wave 4 deploy regression: revision environment values are never empty', () => {
+  test('CloudFormation requires each value to be at least one character, so an empty m2mClientIds is left out', () => {
+    const b = build({ 'edgeAuth:m2mClientIds': '' });
+    try {
+      for (const name of ['backend', 'login']) {
+        const env = byFunctionIn(b.json, name);
+        assert.equal(env.EDGE_AUTH_M2M_CLIENT_IDS, undefined, name);
+        for (const [k, v] of Object.entries<any>(env)) assert.notEqual(v, '', `${name}: ${k} is empty`);
+      }
+    } finally {
+      fs.rmSync(b.outdir, { recursive: true, force: true });
+    }
+  });
+
+  test('a configured m2mClientIds still reaches both revisions', () => {
+    assert.equal(byFunctionIn(json, 'backend').EDGE_AUTH_M2M_CLIENT_IDS, 'placeholdermachineclient');
+    assert.equal(byFunctionIn(json, 'login').EDGE_AUTH_M2M_CLIENT_IDS, 'placeholdermachineclient');
+  });
+});
