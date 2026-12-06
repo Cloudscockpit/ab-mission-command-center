@@ -27,7 +27,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 os.environ["ACTIONBOARD_KEYCHAIN"] = "off"
 
 from ab_cli import submit_mission  # noqa: E402
-from actionboard_mcp.actionboard_cli import aws_auth, commands  # noqa: E402
+from actionboard_mcp.actionboard_cli import aws_auth, commands, common  # noqa: E402
 from test_submit_mission import FakeHTTPResponse  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -44,7 +44,7 @@ FAKE_JWT = "fake-agentcore-jwt-not-real-0123456789"
 FIXED_NOW = datetime.datetime(2026, 12, 5, 12, 0, 0, tzinfo=datetime.timezone.utc)
 
 CLEARED_ENV = (
-    "ACTIONBOARD_EDGE_BACKEND", "ACTIONBOARD_EDGE_AUTH", "ACTIONBOARD_EDGE_PROXY_URL", "ACTIONBOARD_EDGE_JWT",
+    "ACTIONBOARD_EDGE_BACKEND", "ACTIONBOARD_EDGE_REGION", "ACTIONBOARD_EDGE_AUTH", "ACTIONBOARD_EDGE_PROXY_URL", "ACTIONBOARD_EDGE_JWT",
     "ACTIONBOARD_ACCESS_TOKEN", "ACTIONBOARD_POD_ID_TOKEN", "ACTIONBOARD_CREDENTIALS_FILE", "ACTIONBOARD_LOGIN_URL",
     "APPSYNC_GRAPHQL_ENDPOINT", "APPSYNC_URL", "APPSYNC_API_KEY", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY",
     "AWS_SESSION_TOKEN", "AWS_PROFILE", "AWS_DEFAULT_PROFILE", "AWS_SHARED_CREDENTIALS_FILE", "AWS_REGION",
@@ -835,6 +835,84 @@ class ConfigureRoundTripTests(EdgeModeTestCase):
     def test_configure_does_not_print_credentials(self):
         _, output = self.configure("--edge-backend", BACKEND, "--aws-access-key-id", AWS_KEY, "--aws-secret-access-key", AWS_SECRET)
         self.assertNotIn(AWS_SECRET, output)
+
+
+class EdgeRegionTests(EdgeModeTestCase):
+    """The plugin user picks an ActionBoard site (bd, us) instead of typing a backend URL."""
+
+    BD = "https://bd-edge.example.invalid"
+
+    def setUp(self):
+        super().setUp()
+        sites = {"bd": dict(common.EDGE_BACKENDS["bd"], url=self.BD), "us": dict(common.EDGE_BACKENDS["us"], url="")}
+        p = patch.dict(common.EDGE_BACKENDS, sites, clear=True)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def configure(self, *argv):
+        return ConfigureRoundTripTests.configure(self, *argv)
+
+    def saved(self):
+        return ConfigureRoundTripTests.saved(self)
+
+    def test_the_sites_match_the_signup_regions_and_their_aws_regions(self):
+        self.assertEqual(set(common.EDGE_BACKENDS), set(common.SIGNUP_REGIONS))
+        self.assertEqual(common.EDGE_BACKENDS["bd"]["aws_region"], "ap-southeast-1")
+        self.assertEqual(common.EDGE_BACKENDS["us"]["aws_region"], "us-east-1")
+
+    def test_the_parser_choices_are_the_site_codes(self):
+        action = next(a for a in commands.build_parser()._subparsers._group_actions[0].choices["configure"]._actions
+                      if "--edge-region" in a.option_strings)
+        self.assertEqual(tuple(action.choices), common.EDGE_REGION_CHOICES)
+
+    def test_the_environment_region_selects_that_site_backend(self):
+        s = self.settings(creds={}, env={"ACTIONBOARD_EDGE_REGION": "BD"})
+        self.assertEqual((s["edge_backend"], s["edge_auth"]), (self.BD, "cognito"))
+
+    def test_the_environment_region_takes_an_auth_mode(self):
+        s = self.settings(creds={}, env={"ACTIONBOARD_EDGE_REGION": "bd", "ACTIONBOARD_EDGE_AUTH": "iam"})
+        self.assertEqual((s["edge_backend"], s["edge_auth"]), (self.BD, "iam"))
+
+    def test_a_site_without_a_deployed_backend_is_an_error_naming_the_deployed_ones(self):
+        os.environ["ACTIONBOARD_EDGE_REGION"] = "us"
+        msg = self.exits(submit_mission.resolve_settings, self.cred_file, self.config_file)
+        self.assertIn("United States", msg)
+        self.assertIn("deployed: bd", msg)
+
+    def test_an_unknown_site_is_an_error_listing_the_choices(self):
+        os.environ["ACTIONBOARD_EDGE_REGION"] = "eu"
+        msg = self.exits(submit_mission.resolve_settings, self.cred_file, self.config_file)
+        self.assertIn("bd, us", msg)
+
+    def test_the_region_and_a_backend_url_together_are_an_error(self):
+        os.environ["ACTIONBOARD_EDGE_REGION"] = "bd"
+        os.environ["ACTIONBOARD_EDGE_BACKEND"] = BACKEND
+        msg = self.exits(submit_mission.resolve_settings, self.cred_file, self.config_file)
+        self.assertIn("ACTIONBOARD_EDGE_REGION", msg)
+
+    def test_configure_edge_region_trusts_that_site_backend_with_its_mode(self):
+        code, _ = self.configure("--edge-region", "bd", "--edge-auth", "iam")
+        self.assertEqual(code, 0)
+        data = self.saved()
+        self.assertEqual((data["edge_backend"], data["edge_auth"]), (self.BD, "iam"))
+        s = self.settings(cfg={"edge_backend": self.BD, "edge_auth": "agentcore-jwt"})
+        self.assertEqual((s["edge_backend"], s["edge_auth"]), (self.BD, "agentcore-jwt"))
+
+    def test_configure_edge_region_for_an_undeployed_site_saves_nothing(self):
+        code, output = self.configure("--edge-region", "us")
+        self.assertNotEqual(code, 0)
+        self.assertIn("United States", output)
+        self.assertFalse(os.path.exists(self.cred_file))
+
+    def test_configure_refuses_a_region_and_a_backend_together(self):
+        code, output = self.configure("--edge-region", "bd", "--edge-backend", BACKEND)
+        self.assertNotEqual(code, 0)
+        self.assertIn("not both", output)
+
+    def test_a_site_url_must_be_https(self):
+        with patch.dict(common.EDGE_BACKENDS["bd"], {"url": "http://bd-edge.example.invalid"}):
+            with self.assertRaises(ValueError):
+                common.edge_backend_for_region("bd")
 
 
 # ----------------------------------------------------------------------------------------------- edge confirm-link

@@ -8,6 +8,8 @@ TypeScript AWS CDK app for the edge auth backend: two Lambda Web Functions (`nod
 - Presign role: trusts only the backend execution role (with a `profileId` session tag); `s3:GetObject` and `s3:PutObject` only under the allowed prefixes of the Pod buckets. The backend narrows each session to one object and one action with an inline session policy.
 - Revisions: handlers are bundled with esbuild (`handlers/<name>/src/index.ts` to `index.js`, ESM, plus `{"type":"module"}`), uploaded to a versioned bucket, and referenced by key and version. Synth fails with a clear message if an entry file is missing.
 - Configuration reaches handlers as revision environment variables (the Web Functions docs allow them; they are immutable per revision, so a change creates a new revision).
+- AppSync API key secret (Interface I8): the ActionBoard AppSync APIs authorize with an API key, so the backend sends `x-api-key` read from `AppSyncApiKeySecret` (only the backend role can read it; the template holds no value). The operator puts the key in after the first deploy (runbook, section 3).
+- One stack per ActionBoard site, each in its own Region. Site values live in a gitignored `deploy/<site>.local.json` (copy `deploy/site.example.json`) passed with `-c edgeAuth:siteFile=...`.
 
 ## Use
 
@@ -21,10 +23,11 @@ cdk-nag `AwsSolutionsChecks` runs on synth. Each acknowledgement has a written r
 
 ## Context
 
-All values come from CDK context (`cdk.json` holds fake placeholders; override with `-c edgeAuth:<key>=...`). Nothing account-specific is committed.
+All values come from CDK context (`cdk.json` holds fake placeholders; override with a site file or `-c edgeAuth:<key>=...`). Nothing account-specific is committed.
 
 | Key | Purpose |
 |---|---|
+| `siteFile` | path of a gitignored JSON file with the values below for one site; overrides `cdk.json`, refuses unknown keys |
 | `account`, `region` | deploy target. The home Region must offer Web Functions (not documented; confirm first) |
 | `stackName`, `namePrefix`, `environment` | names and the `Environment` tag |
 | `destroyOnDelete` | `true` makes the table, key, bucket and logs deletable (dev only; default keeps them) |

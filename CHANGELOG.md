@@ -17,6 +17,13 @@
   reads AWS credentials through botocore for `iam` mode.
 - Docs in `docs/edge-auth/`: route contract, architecture, caller setup, deploy and rollback
   runbook, cutover plan and threat model, plus ADR 0002.
+- A backend per ActionBoard site: `bd` (ap-southeast-1) and `us` (us-east-1). The plugin user picks
+  one with `ACTIONBOARD_EDGE_REGION` or `actionboard-cli configure --edge-region bd|us` instead of
+  typing a URL; a site whose backend is not deployed yet is refused. The CDK app takes each site's
+  values from a gitignored site file (`-c edgeAuth:siteFile=deploy/<site>.local.json`).
+- The backend sends the AppSync API key (`x-api-key`), read from a Secrets Manager secret that only
+  the backend role can read, because the ActionBoard AppSync APIs authorize with an API key. A
+  rotated key takes effect within five minutes, or at once after AppSync answers 401.
 
 ## 1.4.2 — 2026-12-01
 

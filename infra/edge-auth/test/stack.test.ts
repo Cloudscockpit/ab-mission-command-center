@@ -519,3 +519,48 @@ describe('success criterion 1: cdk-nag', () => {
     assert.ok(rules.includes('AwsSolutions-S1'));
   });
 });
+
+describe('Interface I8: the AppSync API key secret', () => {
+  const secrets = () => resourcesOfType(json, 'AWS::SecretsManager::Secret');
+  const policyOf = (prefix: string): any => resourcesOfType(json, 'AWS::IAM::Policy').find(([id]) => id.startsWith(prefix))?.[1].Properties.PolicyDocument;
+  const smStatements = (doc: any) => statements(doc).filter((s) => asArray(s.Action).some((a) => String(a).startsWith('secretsmanager:')));
+
+  test('there is one secret, and the template holds no key value for it', () => {
+    assert.equal(secrets().length, 1);
+    const [, secret] = secrets()[0]!;
+    assert.equal(secret.Properties.SecretString, undefined);
+    assert.ok(secret.Properties.GenerateSecretString, 'starts with a random value until the operator sets the key');
+  });
+
+  test('only the backend role can read it, and only that secret', () => {
+    const [id] = secrets()[0]!;
+    const backend = smStatements(policyOf('BackendExecutionRoleDefaultPolicy'));
+    assert.equal(backend.length, 1);
+    assert.deepEqual(asArray(backend[0].Action).sort(), ['secretsmanager:DescribeSecret', 'secretsmanager:GetSecretValue']);
+    assert.deepEqual(backend[0].Resource, { Ref: id });
+    assert.equal(smStatements(policyOf('LoginExecutionRoleDefaultPolicy')).length, 0);
+    const presign = policyOf('PresignRoleDefaultPolicy');
+    assert.equal(presign ? smStatements(presign).length : 0, 0);
+  });
+
+  test('the backend revision gets the secret ARN, the login revision does not', () => {
+    const [id] = secrets()[0]!;
+    assert.deepEqual(byFunctionIn(json, 'backend').EDGE_AUTH_APPSYNC_API_KEY_ARN, { Ref: id });
+    assert.equal(byFunctionIn(json, 'login').EDGE_AUTH_APPSYNC_API_KEY_ARN, undefined);
+  });
+
+  test('the secret ARN is a stack output for the runbook', () => {
+    const [id] = secrets()[0]!;
+    assert.deepEqual(json.Outputs.AppSyncApiKeySecretArn.Value, { Ref: id });
+  });
+
+  test('destroyOnDelete controls the secret like the other data resources', () => {
+    assert.equal(secrets()[0]![1].DeletionPolicy, 'Retain');
+    const dev = build({ 'edgeAuth:destroyOnDelete': true });
+    try {
+      assert.equal(resourcesOfType(dev.json, 'AWS::SecretsManager::Secret')[0]![1].DeletionPolicy, 'Delete');
+    } finally {
+      fs.rmSync(dev.outdir, { recursive: true, force: true });
+    }
+  });
+});

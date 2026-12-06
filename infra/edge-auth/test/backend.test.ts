@@ -6,7 +6,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import * as fs from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { after, beforeEach, describe, test } from 'node:test';
-import { createApp, parseArn, type Deps } from '../handlers/backend/src/app.js';
+import { createApp, parseArn, secretApiKeySource, type Deps } from '../handlers/backend/src/app.js';
 import { loadConfig, type Config } from '../handlers/backend/src/config.js';
 import { classify, rootFields } from '../handlers/backend/src/graphql.js';
 import { build, resourcesOfType } from './helpers.js';
@@ -24,6 +24,8 @@ const REFRESHED = 'fake-refreshed-access-0123456789';
 const POD_EXCHANGED = 'fake-pod-exchanged-0123456789';
 const REFRESH_PLAIN = 'fake-refresh-plaintext-0001';
 const M2M_TOKEN = 'fake-m2m-token-0123456789';
+const API_KEY = 'da2-fakeapikeyfortests000000';
+const ROTATED_KEY = 'da2-fakerotatedkeyfortests00';
 
 const CONFIG: Config = {
   table: 'test-table',
@@ -33,6 +35,7 @@ const CONFIG: Config = {
   userPoolId: 'us-east-1_PLACEHOLDER',
   m2mClientIds: [M2M],
   appsyncUrl: 'https://appsync.example.invalid/graphql',
+  appsyncApiKeySecretArn: 'arn:aws:secretsmanager:us-east-1:000000000000:secret:appsync-key-AbCdEf',
   presignRoleArn: 'arn:aws:iam::000000000000:role/presign',
   podBucketPattern: 'pod-*',
   stsRegions: ['us-east-1'],
@@ -59,7 +62,7 @@ interface Ctx {
   proofs: Set<string>;
   assumed: any[];
   presigned: any[];
-  appsync: Array<{ auth?: string; edge?: string; query: string; variables: any }>;
+  appsync: Array<{ auth?: string; edge?: string; key?: string; query: string; variables: any }>;
   podsByProfile: Record<string, string[]>;
   decrypts: any[];
   fetches: string[];
@@ -73,6 +76,13 @@ interface Ctx {
   appsyncStatus: number;
   podExchangeFails: boolean;
   explode: boolean;
+  /** Interface I8: the key the fake secret holds, reads of it (true = refresh), and AppSync's view of keys. */
+  apiKey: string | null;
+  apiKeyFails: boolean;
+  apiKeyRefreshFails: boolean;
+  apiKeyReads: boolean[];
+  rotatedKey: string | null;
+  rejectedKey: string | null;
 }
 
 let ctx: Ctx;
@@ -84,6 +94,7 @@ async function make(cfg: Config = CONFIG): Promise<Ctx> {
   const c = { links: new Map(), pending: new Map(), transactions: [], stsHeaders: [], order: [], profileOfRefreshed: 'profile-role', proofs: new Set(), assumed: [], presigned: [], appsync: [], decrypts: [], fetches: [], logs: [],
     clock: { now: NOW }, cognitoStatus: 200, stsStatus: 200, stsArn: 'arn:aws:sts::000000000000:assumed-role/test-agent-role/session-1',
     kmsFails: false, ddbFails: false, appsyncStatus: 200, podExchangeFails: false, explode: false,
+    apiKey: API_KEY, apiKeyFails: false, apiKeyRefreshFails: false, apiKeyReads: [], rotatedKey: null, rejectedKey: null,
     podsByProfile: { 'profile-role': ['pod-role-1'], 'profile-m2m': ['pod-m2m-1'], 'profile-cog': ['pod-cog-1', 'pod-cog-2'] } } as unknown as Ctx;
   c.links.set(ROLE_LINK, { profileId: 'profile-role', expiresAt: NOW_S + 3600 });
   c.links.set(M2M_LINK, { profileId: 'profile-m2m', expiresAt: NOW_S + 3600 });
@@ -147,6 +158,12 @@ async function make(cfg: Config = CONFIG): Promise<Ctx> {
         throw new Error('invalid');
       },
     },
+    appsyncApiKey: async (refresh) => {
+      c.apiKeyReads.push(refresh);
+      if (c.apiKeyFails || (refresh && c.apiKeyRefreshFails)) throw new Error('secrets manager down');
+      if (refresh && c.rotatedKey) c.apiKey = c.rotatedKey;
+      return c.apiKey;
+    },
     fetch: (async (url: any, init: any = {}) => {
       const u = String(url);
       c.fetches.push(u);
@@ -165,7 +182,8 @@ async function make(cfg: Config = CONFIG): Promise<Ctx> {
       }
       if (u === cfg.appsyncUrl) {
         const b = JSON.parse(init.body);
-        c.appsync.push({ auth: init.headers.authorization, edge: init.headers['x-edge-auth'], query: b.query, variables: b.variables });
+        c.appsync.push({ auth: init.headers.authorization, edge: init.headers['x-edge-auth'], key: init.headers['x-api-key'], query: b.query, variables: b.variables });
+        if (c.rejectedKey !== null && init.headers['x-api-key'] === c.rejectedKey) return Response.json({ errors: [{ errorType: 'UnauthorizedException' }] }, { status: 401 });
         if (c.explode) return { status: 200, text: async () => { throw new TypeError('boom fake-main-token-0123456789'); } } as unknown as Response;
         if (c.appsyncStatus !== 200) return new Response('{}', { status: c.appsyncStatus });
         if (b.query.includes('createExchangeCode')) return c.podExchangeFails ? Response.json({ errors: [{}] }) : Response.json({ data: { pods_createExchangeCode: { data: { code: 'fake-exchange-code' } } } });
@@ -1004,5 +1022,116 @@ describe('logs', () => {
     assert.deepEqual(await res.json(), { error: 'internal_error' });
     assert.ok(!ctx.logs.join('\n').includes('fake-main-token'));
     assert.equal(JSON.parse(ctx.logs.at(-1)!).reason, 'internal_error');
+  });
+});
+
+describe('Interface I8: the AppSync API key', () => {
+  test('every forwarded call carries x-api-key from the secret (cognito, anonymous sign-in and a linked IAM caller)', async () => {
+    assert.equal(await status(gql(PODS, cogHeaders())), 200);
+    assert.equal(await status(gql(SIGNIN)), 200);
+    assert.equal(await status(gql(PODS, iam())), 200);
+    assert.ok(ctx.appsync.length >= 3);
+    for (const call of ctx.appsync) assert.equal(call.key, API_KEY);
+  });
+
+  test('no key configured: no x-api-key header is sent', async () => {
+    ctx.apiKey = null;
+    assert.equal(await status(gql(PODS, cogHeaders())), 200);
+    assert.equal(ctx.appsync.at(-1)!.key, undefined);
+  });
+
+  test('the secret cannot be read: 502 upstream_unavailable and nothing reaches AppSync', async () => {
+    ctx.apiKeyFails = true;
+    const res = await gql(PODS, cogHeaders());
+    assert.equal(res.status, 502);
+    assert.deepEqual(await res.json(), { error: 'upstream_unavailable' });
+    assert.equal(ctx.appsync.length, 0);
+  });
+
+  test('a rotated key: AppSync 401 on the cached key, one fresh read, one retry with the new key', async () => {
+    ctx.rejectedKey = API_KEY;
+    ctx.rotatedKey = ROTATED_KEY;
+    const res = await gql(PODS, cogHeaders());
+    assert.equal(res.status, 200);
+    assert.deepEqual(ctx.appsync.map((a) => a.key), [API_KEY, ROTATED_KEY]);
+    assert.deepEqual(ctx.apiKeyReads, [false, true]);
+  });
+
+  test('a 401 with no newer key is returned as is, without a second call', async () => {
+    ctx.rejectedKey = API_KEY;
+    const res = await gql(PODS, cogHeaders());
+    assert.equal(res.status, 401);
+    assert.equal(ctx.appsync.length, 1);
+  });
+
+  test('a 401 when the fresh read fails returns the 401, not a 502', async () => {
+    ctx.rejectedKey = API_KEY;
+    ctx.apiKeyRefreshFails = true;
+    assert.equal(await status(gql(PODS, cogHeaders())), 401);
+    assert.equal(ctx.appsync.length, 1);
+    assert.deepEqual(ctx.apiKeyReads, [false, true]);
+  });
+
+  test('the key value never appears in a log line or a response body', async () => {
+    const res = await gql(PODS, cogHeaders());
+    const text = await res.text();
+    ctx.apiKeyFails = true;
+    await gql(PODS, cogHeaders());
+    assert.ok(!text.includes(API_KEY));
+    assert.ok(!ctx.logs.join('\n').includes(API_KEY));
+  });
+});
+
+describe('Interface I8: secretApiKeySource', () => {
+  const sm = (values: Array<string | undefined>, calls: string[] = []) => ({
+    calls,
+    async send(cmd: any) {
+      assert.equal(cmd.constructor.name, 'GetSecretValueCommand');
+      calls.push(cmd.input.SecretId);
+      return { SecretString: values.shift() };
+    },
+  });
+  const ARN = 'arn:aws:secretsmanager:us-east-1:000000000000:secret:appsync-key-AbCdEf';
+
+  test('no secret ARN: resolves null without calling Secrets Manager', async () => {
+    const s = sm([API_KEY]);
+    assert.equal(await secretApiKeySource('', s, () => NOW)(false), null);
+    assert.equal(s.calls.length, 0);
+  });
+
+  test('caches for five minutes; refresh and expiry both read again', async () => {
+    const clock = { now: NOW };
+    const s = sm([API_KEY, ROTATED_KEY, API_KEY]);
+    const get = secretApiKeySource(ARN, s, () => clock.now);
+    assert.equal(await get(false), API_KEY);
+    assert.equal(await get(false), API_KEY);
+    assert.equal(s.calls.length, 1);
+    assert.equal(await get(true), ROTATED_KEY);
+    assert.equal(s.calls.length, 2);
+    clock.now += 5 * 60_000 + 1;
+    assert.equal(await get(false), API_KEY);
+    assert.deepEqual(s.calls, [ARN, ARN, ARN]);
+  });
+
+  test('concurrent first reads share one Secrets Manager call', async () => {
+    const s = sm([API_KEY]);
+    const get = secretApiKeySource(ARN, s, () => NOW);
+    assert.deepEqual(await Promise.all([get(false), get(false), get(false)]), [API_KEY, API_KEY, API_KEY]);
+    assert.equal(s.calls.length, 1);
+  });
+
+  test('an empty, padded-only or malformed secret is refused, and nothing is cached', async () => {
+    for (const bad of [undefined, '', '   ', 'has space inside', 'x'.repeat(300), 'short']) {
+      const get = secretApiKeySource(ARN, sm([bad]), () => NOW);
+      await assert.rejects(get(false), /empty or malformed/);
+    }
+    const s = sm(['', API_KEY]);
+    const get = secretApiKeySource(ARN, s, () => NOW);
+    await assert.rejects(get(false));
+    assert.equal(await get(false), API_KEY);
+  });
+
+  test('surrounding whitespace is trimmed', async () => {
+    assert.equal(await secretApiKeySource(ARN, sm([`  ${API_KEY}\n`]), () => NOW)(false), API_KEY);
   });
 });

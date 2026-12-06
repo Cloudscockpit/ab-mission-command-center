@@ -11,6 +11,22 @@ The plugin behaves exactly as before unless `ACTIONBOARD_EDGE_BACKEND` is set. S
 | An AgentCore agent, execution role | `iam` | `https://<endpoint domain>` | Yes, for the role |
 | An AgentCore agent, JWT | `agentcore-jwt` | `<public base URL>` | Yes, for the app client |
 
+## Choosing the site (Region)
+
+One backend is deployed per ActionBoard site, in that site's AWS Region, and the plugin user picks the site instead of typing a URL:
+
+| Site code | Site | AWS Region |
+|---|---|---|
+| `bd` | Bangladesh (actionboard.com.bd) | `ap-southeast-1` |
+| `us` | United States (actionboard.ai) | `us-east-1` |
+
+```sh
+export ACTIONBOARD_EDGE_REGION=bd          # for one shell; same as setting ACTIONBOARD_EDGE_BACKEND to that site's URL
+actionboard-cli configure --edge-region bd --edge-auth cognito   # or save it once
+```
+
+The plugin knows each site's public base URL (`EDGE_BACKENDS` in `actionboard_cli/common.py`). A site whose backend is not deployed yet is refused with a message that names the deployed ones. `ACTIONBOARD_EDGE_REGION` and `ACTIONBOARD_EDGE_BACKEND` together, or `--edge-region` with `--edge-backend`, is an error. `--edge-region` saves that site's URL as the trusted `edge_backend`, so everything below about `edge_backend` applies to it too. The `iam` and `agentcore-jwt` rows of the table above still take the endpoint domain or base URL from the stack outputs of the chosen site.
+
 ## People: sign in through the plugin
 
 Use environment variables for one shell:

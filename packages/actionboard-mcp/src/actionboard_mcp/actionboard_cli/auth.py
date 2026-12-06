@@ -50,15 +50,25 @@ def _origin_of(url):
 def _resolve_edge_backend(cfg, creds):
     """Pick the AWS edge backend and auth mode; returns ("", "") when neither is set (the unchanged edge).
 
-    ACTIONBOARD_EDGE_BACKEND wins, then `edge_backend` in config.json, then the credentials file. The
-    config.json key is a project file, so it is honoured only for a host the user already trusts in the
-    credentials file; `edge_auth` in config.json follows the same rule. The mode defaults to `cognito`.
+    ACTIONBOARD_EDGE_BACKEND (or ACTIONBOARD_EDGE_REGION, a site code from EDGE_BACKENDS) wins, then
+    `edge_backend` in config.json, then the credentials file. The config.json key is a project file, so it is
+    honoured only for a host the user already trusts in the credentials file; `edge_auth` in config.json follows
+    the same rule. The mode defaults to `cognito`.
     """
     from .common import EDGE_AUTH_MODES
+    from .common import edge_backend_for_region
     from .common import fail
     from .common import normalize_https_base
     from .common import warn
     env_backend = (os.environ.get("ACTIONBOARD_EDGE_BACKEND") or "").strip()
+    env_region = (os.environ.get("ACTIONBOARD_EDGE_REGION") or "").strip()
+    if env_region:
+        if env_backend:
+            fail("ACTIONBOARD_EDGE_BACKEND and ACTIONBOARD_EDGE_REGION are both set. Unset one of them.")
+        try:
+            env_backend = edge_backend_for_region(env_region)
+        except ValueError as exc:
+            fail("ACTIONBOARD_EDGE_REGION: %s" % exc)
     env_auth = (os.environ.get("ACTIONBOARD_EDGE_AUTH") or "").strip().lower()
     cred_backend = (creds.get("edge_backend") or "").strip()
     cfg_backend = (cfg.get("edge_backend") or "").strip() if isinstance(cfg.get("edge_backend"), str) else ""
@@ -73,7 +83,8 @@ def _resolve_edge_backend(cfg, creds):
     raw = env_backend or (cfg_backend if cfg_trusted else "") or cred_backend
     if not raw:
         if env_auth:
-            fail("ACTIONBOARD_EDGE_AUTH is set but ACTIONBOARD_EDGE_BACKEND is not. Set the backend URL too.")
+            fail("ACTIONBOARD_EDGE_AUTH is set but ACTIONBOARD_EDGE_BACKEND is not. Set the backend URL "
+                 "(or ACTIONBOARD_EDGE_REGION) too.")
         return "", ""
     if os.environ.get("ACTIONBOARD_EDGE_PROXY_URL", "").strip():
         fail("ACTIONBOARD_EDGE_BACKEND (or edge_backend) and ACTIONBOARD_EDGE_PROXY_URL are both set. "

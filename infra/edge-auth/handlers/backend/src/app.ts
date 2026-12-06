@@ -7,6 +7,7 @@ import { DynamoDBClient, GetItemCommand, PutItemCommand, TransactWriteItemsComma
 import { DecryptCommand, KMSClient } from "@aws-sdk/client-kms";
 import { AssumeRoleCommand, STSClient } from "@aws-sdk/client-sts";
 import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { GetSecretValueCommand, SecretsManagerClient } from "@aws-sdk/client-secrets-manager";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { CognitoJwtVerifier } from "aws-jwt-verify";
 import type { Config } from "./config.js";
@@ -32,9 +33,38 @@ export interface Deps {
   sts: Sender;
   presign(creds: SessionCreds, req: PresignRequest): Promise<string>;
   verifiers: Verifiers;
+  /**
+   * The AppSync API key sent as x-api-key, or null when none is configured (Interface I8). `refresh` skips the
+   * cache; the backend asks for that once after AppSync answers 401, so a rotated key takes effect at once.
+   * Rejects when a key is configured but cannot be read; the value is never logged.
+   */
+  appsyncApiKey(refresh: boolean): Promise<string | null>;
   fetch: typeof fetch;
   now(): number; // epoch milliseconds
   log(entry: LogEntry): void;
+}
+
+const API_KEY_RE = /^[A-Za-z0-9_-]{8,256}$/;
+const API_KEY_CACHE_MS = 5 * 60_000;
+
+/** Reads the AppSync API key from Secrets Manager, cached for five minutes, one read in flight at a time. */
+export function secretApiKeySource(secretArn: string, sm: Sender, now: () => number): (refresh: boolean) => Promise<string | null> {
+  let cached: { value: string; until: number } | null = null;
+  let inflight: Promise<string> | null = null;
+  return async (refresh) => {
+    if (!secretArn) return null;
+    if (!refresh && cached && cached.until > now()) return cached.value;
+    if (!inflight) {
+      inflight = (async () => {
+        const out = (await sm.send(new GetSecretValueCommand({ SecretId: secretArn }))) as { SecretString?: unknown };
+        const value = typeof out.SecretString === "string" ? out.SecretString.trim() : "";
+        if (!API_KEY_RE.test(value)) throw new Error("appsync api key secret is empty or malformed");
+        cached = { value, until: now() + API_KEY_CACHE_MS };
+        return value;
+      })().finally(() => { inflight = null; });
+    }
+    return inflight;
+  };
 }
 
 export function defaultDeps(config: Config): Deps {
@@ -61,6 +91,7 @@ export function defaultDeps(config: Config): Deps {
       main: (t) => main.verify(t) as Promise<JwtClaims>,
       m2m: (t) => (m2m ? (m2m.verify(t) as Promise<JwtClaims>) : Promise.reject(new Error("no m2m clients"))),
     },
+    appsyncApiKey: secretApiKeySource(config.appsyncApiKeySecretArn, new SecretsManagerClient({ region }), () => Date.now()),
     fetch: globalThis.fetch,
     now: () => Date.now(),
     log: (e) => process.stdout.write(JSON.stringify(e) + "\n"),
@@ -171,22 +202,42 @@ export function createApp(deps: Deps): RequestListener {
 
   // ------------------------------------------------------------ upstream calls
 
-  async function appsync(query: string, variables: unknown, operationName: unknown, auth: string | null, edgeAuth: string | null): Promise<{ status: number; text: string }> {
-    const headers: Record<string, string> = { "content-type": "application/json", accept: "application/json" };
-    if (auth) headers.authorization = `Bearer ${auth}`;
-    if (edgeAuth) headers["x-edge-auth"] = `Bearer ${edgeAuth}`;
-    const body: Record<string, unknown> = { query, variables: variables ?? {} };
-    if (typeof operationName === "string") body.operationName = operationName;
-    let r: Response;
+  async function apiKey(refresh: boolean): Promise<string | null> {
     try {
-      r = await deps.fetch(config.appsyncUrl, {
-        method: "POST", headers, body: JSON.stringify(body), redirect: "error",
-        signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
-      });
+      return await deps.appsyncApiKey(refresh);
     } catch {
       return deny("upstream_unavailable", 502);
     }
-    return { status: r.status, text: await r.text() };
+  }
+
+  async function appsync(query: string, variables: unknown, operationName: unknown, auth: string | null, edgeAuth: string | null): Promise<{ status: number; text: string }> {
+    const body: Record<string, unknown> = { query, variables: variables ?? {} };
+    if (typeof operationName === "string") body.operationName = operationName;
+    const payload = JSON.stringify(body);
+    const send = async (key: string | null): Promise<{ status: number; text: string }> => {
+      const headers: Record<string, string> = { "content-type": "application/json", accept: "application/json" };
+      if (auth) headers.authorization = `Bearer ${auth}`;
+      if (edgeAuth) headers["x-edge-auth"] = `Bearer ${edgeAuth}`;
+      if (key) headers["x-api-key"] = key;
+      let r: Response;
+      try {
+        r = await deps.fetch(config.appsyncUrl, {
+          method: "POST", headers, body: payload, redirect: "error",
+          signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+        });
+      } catch {
+        return deny("upstream_unavailable", 502);
+      }
+      return { status: r.status, text: await r.text() };
+    };
+    const key = await apiKey(false);
+    const first = await send(key);
+    // AppSync rejects an expired or rotated key with 401 before running the operation, so one retry with a
+    // fresh read of the secret is safe; it happens only when the secret now holds a different key.
+    if (first.status !== 401 || key === null) return first;
+    let fresh: string | null = null;
+    try { fresh = await deps.appsyncApiKey(true); } catch { return first; }
+    return fresh !== null && fresh !== key ? send(fresh) : first;
   }
 
   async function refreshAtCognito(refreshToken: string): Promise<{ access: string; lifetime: number }> {

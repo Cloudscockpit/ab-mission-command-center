@@ -10,7 +10,7 @@ Do not deploy until every item below has an answer.
 2. **The pool owners' answers.** The questions and what each decides:
    - Refresh tokens for Google and LinkedIn sign-ins: whether the app client issues them, whether `grant_type=refresh_token` renews them, and how long they last. If not renewable, links for those profiles last only as long as the user's session, and `callers.md` says so.
    - **The callback URL.** The login page needs `<publicBaseUrl>/auth/callback` registered on the Cognito app client (or on a separate client for it). This is the one pool change the design needs, and without it no sign-in completes. The URL is known only after the first deploy unless you use a custom domain, so either choose the custom domain first or ask for the registration between the two deploy steps (section 3).
-   - How AppSync authorizes requests, and whether the current edge adds a credential of its own when it forwards. This decides whether forwarding the user's tokens is enough.
+   - How AppSync authorizes requests, and whether the current edge adds a credential of its own when it forwards. **Answered by inspection (2026-12-05):** the ActionBoard AppSync APIs authorize with an API key only, so the backend sends `x-api-key` from the stack's `AppSyncApiKeySecret` (Interface I8, section 3) and forwards the user's tokens as before.
    - Whether to add a machine-to-machine app client (client-credentials grant). Without it the `agentcore-jwt` path is unavailable and AgentCore agents use `iam`. If added, list its ID in `m2mClientIds`.
    - Whether the backend may store a linked user's refresh token (KMS-encrypted, expiring, revocable, never logged). If not, do not deploy: linked callers need a different design.
 3. **A confirmed home Region.** The Region must offer Lambda Web Functions, and the AWS documentation does not list Regions. Confirm availability in the target account first. An endpoint's type and Region cannot change after creation, so a wrong choice means a new endpoint and a traffic migration. CloudFront and STS regional hosts must also suit it.
@@ -20,7 +20,9 @@ Do not deploy until every item below has an answer.
 
 ## 2. Context values
 
-All values come from CDK context. `cdk.json` holds fake placeholders (the placeholder account, `example.invalid` hosts); override each with `-c edgeAuth:<key>=<value>`. Nothing account-specific is committed. Never put real values in a file that is committed.
+All values come from CDK context. `cdk.json` holds fake placeholders (the placeholder account, `example.invalid` hosts). Nothing account-specific is committed. Never put real values in a file that is committed.
+
+One stack is deployed per ActionBoard site (`bd` in `ap-southeast-1`, `us` in `us-east-1`; see `callers.md`, "Choosing the site"). Keep each site's values in its own **site file**: copy `deploy/site.example.json` to `deploy/<site>.local.json` (gitignored by `deploy/*.local.json`), fill it in, and pass `-c edgeAuth:siteFile=deploy/<site>.local.json` on every command. A site file overrides `cdk.json`; an unknown key or an unsupported value type stops synth, so a typo cannot fall back to a placeholder. Single values can still be given with `-c edgeAuth:<key>=<value>` when no site file is used.
 
 | Key | Meaning | Notes |
 |---|---|---|
@@ -50,7 +52,7 @@ npx tsc --noEmit
 npx cdk synth --strict          # no AWS credentials needed; cdk-nag runs here
 ```
 
-Pass the real values with `-c edgeAuth:<key>=...` on every command (the same set each time).
+Pass the site file with `-c edgeAuth:siteFile=deploy/<site>.local.json` on every command (or the same set of `-c edgeAuth:<key>=...` values each time). Repeat this section once per site; each site is its own stack in its own Region.
 
 **Step 1.** Review, then deploy with the placeholder `publicBaseUrl`:
 
@@ -59,7 +61,18 @@ npx cdk diff -c edgeAuth:account=<account-id> -c edgeAuth:region=<region> ...
 npx cdk deploy -c edgeAuth:account=<account-id> -c edgeAuth:region=<region> ...
 ```
 
-Read the stack outputs: `CloudFrontDomain`, `BackendEndpointDomain`, `LoginEndpointDomain`, `BackendEndpointArn`, `LoginEndpointArn`, `BackendFunctionArn`, `LoginFunctionArn` and `RevisionBucketName`. Callers need `BackendEndpointArn` for their identity policy (`callers.md`).
+Read the stack outputs: `CloudFrontDomain`, `BackendEndpointDomain`, `LoginEndpointDomain`, `BackendEndpointArn`, `LoginEndpointArn`, `BackendFunctionArn`, `LoginFunctionArn`, `RevisionBucketName` and `AppSyncApiKeySecretArn`. Callers need `BackendEndpointArn` for their identity policy (`callers.md`).
+
+**Set the AppSync API key (Interface I8).** The secret starts with a random value, so every forwarded GraphQL call answers 401 until this is done. Copy the longest-lived key of the site's AppSync API into the secret without printing it (the backend trims the trailing newline):
+
+```sh
+aws appsync list-api-keys --api-id <api-id> --region <region> \
+  --query 'max_by(apiKeys, &expires).id' --output text \
+| aws secretsmanager put-secret-value --secret-id <AppSyncApiKeySecretArn> --region <region> \
+    --secret-string file:///dev/stdin > /dev/null
+```
+
+The backend reads the secret at most every five minutes, and again at once after AppSync answers 401, so a new value takes effect without a deploy. **Rotation:** AppSync API keys expire (at most 365 days). Before the key in use expires, create or extend a key in AppSync, put it in the secret as above, and only then delete the old key.
 
 **Between the steps.** Send the pool owners `https://<CloudFrontDomain>/auth/callback` (or your custom domain) and wait for the registration.
 

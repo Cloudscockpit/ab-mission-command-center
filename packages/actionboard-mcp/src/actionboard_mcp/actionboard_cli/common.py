@@ -46,6 +46,33 @@ SIGNUP_REGIONS = {
 SIGNUP_REGION_CHOICES = tuple(SIGNUP_REGIONS)
 
 
+# The AWS edge auth backend of each ActionBoard site, keyed by the same codes as SIGNUP_REGIONS. One stack is
+# deployed per site in that site's AWS Region (infra/edge-auth, deploy/<site>.local.json). `url` stays empty until
+# the site's backend is deployed. `configure --edge-region <code>` or ACTIONBOARD_EDGE_REGION picks a site in place
+# of a backend URL.
+EDGE_BACKENDS = {
+    "bd": {"label": "Bangladesh", "aws_region": "ap-southeast-1", "url": ""},
+    "us": {"label": "United States", "aws_region": "us-east-1", "url": ""},
+}
+
+
+EDGE_REGION_CHOICES = tuple(EDGE_BACKENDS)
+
+
+def edge_backend_for_region(code):
+    """Return the https backend URL of the site `code`; raises ValueError naming the choices when there is none."""
+    key = (code or "").strip().lower()
+    entry = EDGE_BACKENDS.get(key)
+    if entry is None:
+        raise ValueError("unknown edge region %r; choose one of: %s" % (code, ", ".join(EDGE_REGION_CHOICES)))
+    url = normalize_https_base(entry.get("url") or "")
+    if not url:
+        deployed = [c for c, e in EDGE_BACKENDS.items() if normalize_https_base(e.get("url") or "")]
+        raise ValueError("no AWS edge backend is deployed for %s (%s) yet%s" % (
+            entry["label"], key, "; deployed: " + ", ".join(deployed) if deployed else ""))
+    return url
+
+
 # The callback Lambda only redirects to allow-listed origins; these two localhost ports are on it.
 BROWSER_LOGIN_PORTS = (3000, 3001)
 

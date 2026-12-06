@@ -11,6 +11,8 @@ export interface Config {
   userPoolId: string;
   m2mClientIds: string[];
   appsyncUrl: string;
+  /** Secrets Manager ARN of the AppSync API key sent as x-api-key; "" sends no key (Interface I8). */
+  appsyncApiKeySecretArn: string;
   presignRoleArn: string;
   podBucketPattern: string; // regular expression, anchored by the caller of this config
   stsRegions: string[];
@@ -71,6 +73,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     userPoolId: get("EDGE_AUTH_COGNITO_USER_POOL_ID"),
     m2mClientIds: list(get("EDGE_AUTH_M2M_CLIENT_IDS")),
     appsyncUrl: get("EDGE_AUTH_APPSYNC_URL"),
+    appsyncApiKeySecretArn: get("EDGE_AUTH_APPSYNC_API_KEY_ARN"),
     presignRoleArn: get("EDGE_AUTH_PRESIGN_ROLE_ARN"),
     podBucketPattern: get("EDGE_AUTH_POD_BUCKET_PATTERN"),
     stsRegions: list(get("EDGE_AUTH_STS_REGIONS")),

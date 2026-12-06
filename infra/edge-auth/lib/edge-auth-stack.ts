@@ -17,6 +17,7 @@ import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import * as s3deploy from 'aws-cdk-lib/aws-s3-deployment';
+import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import type { Construct } from 'constructs';
 import { bundleHandler } from './bundle.js';
 
@@ -244,6 +245,16 @@ export class EdgeAuthStack extends Stack {
       }),
     );
 
+    // Interface I8: the ActionBoard AppSync APIs authorize with an API key, so the backend sends x-api-key when it
+    // forwards. The secret starts with a random value; the operator puts the real key in after the first deploy
+    // (runbook), so the key never appears in the template, the revision environment or a log. Only the backend
+    // role can read it.
+    const appsyncApiKeySecret = new secretsmanager.Secret(this, 'AppSyncApiKeySecret', {
+      description: 'AppSync API key the edge auth backend sends as x-api-key (set by the operator)',
+      removalPolicy: retain,
+    });
+    appsyncApiKeySecret.grantRead(backendRole);
+
     const revisionBucket = new s3.Bucket(this, 'RevisionBucket', {
       versioned: true,
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
@@ -275,6 +286,7 @@ export class EdgeAuthStack extends Stack {
       ...commonEnv,
       EDGE_AUTH_COGNITO_USER_POOL_ID: ctx('cognitoUserPoolId'),
       EDGE_AUTH_APPSYNC_URL: ctx('appsyncUrl'),
+      EDGE_AUTH_APPSYNC_API_KEY_ARN: appsyncApiKeySecret.secretArn,
       EDGE_AUTH_PRESIGN_ROLE_ARN: presignRole.roleArn,
       EDGE_AUTH_POD_BUCKET_PATTERN: ctx('podBucketPattern'),
       EDGE_AUTH_STS_REGIONS: ctx('stsRegions'),
@@ -450,8 +462,13 @@ export class EdgeAuthStack extends Stack {
     new CfnOutput(this, 'BackendFunctionArn', { value: backend.fn.attrFunctionArn });
     new CfnOutput(this, 'LoginFunctionArn', { value: login.fn.attrFunctionArn });
     new CfnOutput(this, 'RevisionBucketName', { value: revisionBucket.bucketName });
+    new CfnOutput(this, 'AppSyncApiKeySecretArn', { value: appsyncApiKeySecret.secretArn });
 
     this.suppress(revisionBucket, distribution, [loginRole, backendRole, presignRole]);
+    Validations.of(appsyncApiKeySecret).acknowledge({
+      id: 'AwsSolutions-SMG4',
+      reason: 'AppSync creates and expires API keys itself; a Secrets Manager rotation function cannot mint one. The runbook rotates the key in AppSync and puts the new value here, and the backend reads it again within five minutes or after its first 401.',
+    });
   }
 
   private crossAccountPrincipals(): string[] {

@@ -450,6 +450,14 @@ def cmd_configure(args):
             creds["edge_proxy_url"] = args.edge_proxy_url.strip()
         else:
             creds.pop("edge_proxy_url", None)
+    if getattr(args, "edge_region", None):
+        if getattr(args, "edge_backend", None) is not None:
+            fail("pass --edge-region or --edge-backend, not both")
+        from .common import edge_backend_for_region
+        try:
+            args.edge_backend = edge_backend_for_region(args.edge_region)
+        except ValueError as exc:
+            fail("--edge-region: %s" % exc)
     if getattr(args, "edge_backend", None) is not None:
         if args.edge_backend.strip():
             from .common import normalize_https_base
@@ -2081,7 +2089,8 @@ def build_parser():
     sp_cfg.add_argument("--from-env-file", help="import settings from an env/markdown file")
     sp_cfg.add_argument("--edge-proxy-url", help="route all calls through this edge proxy (no API key needed); pass \"\" to go back to direct mode")
     sp_cfg.add_argument("--edge-backend", help="trust this AWS edge backend (https URL) so .actionboard/config.json edge_backend and edge_auth can select it; pass \"\" to clear")
-    sp_cfg.add_argument("--edge-auth", choices=("cognito", "iam", "agentcore-jwt"), help="auth mode saved with --edge-backend (default cognito)")
+    sp_cfg.add_argument("--edge-region", choices=("bd", "us"), help="trust the AWS edge backend of this ActionBoard site (bd: Bangladesh, ap-southeast-1; us: United States, us-east-1) in place of --edge-backend")
+    sp_cfg.add_argument("--edge-auth", choices=("cognito", "iam", "agentcore-jwt"), help="auth mode saved with --edge-backend or --edge-region (default cognito)")
     sp_cfg.add_argument("--login-url", help="branded CLI sign-in page, e.g. https://cli.actionboard.com.bd; pass \"\" to use the Cognito page")
     sp_cfg.add_argument("--cognito-domain", help="Cognito domain URL")
     sp_cfg.add_argument("--cognito-client-id", help="Cognito client ID")
