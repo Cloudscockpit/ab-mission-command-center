@@ -105,7 +105,7 @@ export ACTIONBOARD_EDGE_AUTH=iam
 export AWS_REGION=<a Region listed in the stack's stsRegions>
 ```
 
-- The plugin signs every request with SigV4 for the service `lambda` (with `X-Amz-Content-SHA256`), builds the caller proof and `X-Edge-Audience`, sends `X-Edge-Pod-Id`, and skips its own Pod token exchange. It sends no ActionBoard tokens.
+- The plugin signs every request with SigV4 for the service `lambda` (with `X-Amz-Content-SHA256`), builds the caller proof and `X-AB-Audience`, sends `X-AB-Pod-Id`, and skips its own Pod token exchange. It sends no ActionBoard tokens.
 - The Region in `AWS_REGION` (or `AWS_DEFAULT_REGION`) is the Region of the STS host in the proof. It must be one of the stack's `stsRegions`, or the backend answers `bad_proof`.
 - Name the Pod with `ab select --pod <podId> --board <boardId>`, or have the config file carry `pod_id`. Pod-class operations without a Pod return `pod_id_required`.
 - Credentials: the plugin reads `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN`, or a shared credentials file named by `AWS_SHARED_CREDENTIALS_FILE` with `AWS_PROFILE`. For the standard AWS chain (profiles, SSO, container and instance roles), install the package with its optional `aws` extra (`actionboard-mcp[aws]`). The extra adds only `botocore`; the signer itself uses the standard library.
@@ -147,4 +147,4 @@ The token has no user. The backend identifies the agent by the token's `client_i
 - Google and LinkedIn profiles: if the app client issues no renewable refresh token for federated sessions, the sign-in that creates the link returns no refresh token and the link is refused (`sign-in returned no refresh token`), or the link lasts only as long as the user's Cognito session. The pool owners' answer decides this (see `runbook.md`).
 - Every link acts with the full rights of the account that created it. Link only roles and app clients you control, and prefer an account made for agents.
 - `/s3/sign` accepts `expiresIn` from 1 to 3000 seconds, and refuses object keys that contain `*`, `?` or `$`.
-- The proof carries a signed `X-Edge-Nonce` (16 random bytes in hex, new for every request), which the plugin adds on its own. A caller that builds proofs itself must sign `host;x-edge-audience;x-edge-nonce`.
+- The proof carries a signed `X-AB-Nonce` (16 random bytes in hex, new for every request), which the plugin adds on its own. A caller that builds proofs itself must sign `host;x-ab-audience;x-ab-nonce`.

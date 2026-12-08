@@ -183,12 +183,28 @@ describe('success criterion 1: CloudFront wiring', () => {
   const originRequestPolicies = (): Array<{ id: string; cfg: any }> =>
     resourcesOfType(json, 'AWS::CloudFront::OriginRequestPolicy').map(([id, r]) => ({ id, cfg: r.Properties.OriginRequestPolicyConfig }));
 
+  // CloudFront refuses these names in cache and origin request policies when it creates the resource, so
+  // synth, cdk-nag and every other offline check pass and only the deploy fails. That happened on the first
+  // dev deploy (2026-12-06, "The parameter Headers contains X-Edge-Auth that is not allowed").
+  test('no cache or origin request policy names a header CloudFront reserves (X-Amz-*, X-Edge-*, X-Real-Ip)', () => {
+    const lists: Array<[string, string[]]> = [
+      ...resourcesOfType(json, 'AWS::CloudFront::CachePolicy').map(([id, r]): [string, string[]] =>
+        [id, r.Properties.CachePolicyConfig.ParametersInCacheKeyAndForwardedToOrigin.HeadersConfig.Headers ?? []]),
+      ...originRequestPolicies().map(({ id, cfg }): [string, string[]] => [id, cfg.HeadersConfig.Headers ?? []]),
+    ];
+    assert.equal(lists.length, 3, 'one cache policy and two origin request policies');
+    for (const [id, headers] of lists) {
+      const reserved = headers.filter((h) => /^x-(amz|edge)-/i.test(h) || /^x-real-ip$/i.test(h));
+      assert.deepEqual(reserved, [], `${id} names reserved headers`);
+    }
+  });
+
   test('there are two origin request policies by design, and neither forwards Host or Authorization', () => {
     const all = originRequestPolicies();
     assert.equal(all.length, 2);
     for (const { cfg } of all) {
       const headers: string[] = cfg.HeadersConfig.Headers.map((h: string) => h.toLowerCase());
-      for (const h of ['x-edge-auth', 'x-edge-pod-id', 'x-edge-caller-proof', 'x-edge-audience']) assert.ok(headers.includes(h), h);
+      for (const h of ['x-ab-auth', 'x-ab-pod-id', 'x-ab-caller-proof', 'x-ab-audience']) assert.ok(headers.includes(h), h);
       assert.ok(!headers.includes('host'));
       assert.ok(!headers.includes('authorization'), 'Authorization is forwarded through the cache policy, not here');
     }

@@ -228,6 +228,8 @@ export function createApp(deps: Deps): RequestListener {
     const send = async (key: string | null): Promise<{ status: number; text: string }> => {
       const headers: Record<string, string> = { "content-type": "application/json", accept: "application/json" };
       if (auth) headers.authorization = `Bearer ${auth}`;
+      // Upstream to AppSync the main token keeps the name the existing edge Worker sends. Only the
+      // inbound names changed to X-AB-*, because CloudFront reserves X-Edge-* in its policies.
       if (edgeAuth) headers["x-edge-auth"] = `Bearer ${edgeAuth}`;
       if (key) headers["x-api-key"] = key;
       let r: Response;
@@ -363,8 +365,8 @@ export function createApp(deps: Deps): RequestListener {
 
   /** IAM path: validate the presigned sts:GetCallerIdentity proof, replay-guard it, ask STS who signed. */
   async function iamIdentity(req: IncomingMessage): Promise<Identity> {
-    const proof = header(req, "x-edge-caller-proof");
-    const audience = header(req, "x-edge-audience").toLowerCase();
+    const proof = header(req, "x-ab-caller-proof");
+    const audience = header(req, "x-ab-audience").toLowerCase();
     const host = header(req, "host").toLowerCase();
     if (!audience || audience !== host) return deny("bad_audience");
     if (proof.length > 4096 || proof.includes("#")) return deny("bad_proof");
@@ -388,8 +390,8 @@ export function createApp(deps: Deps): RequestListener {
     if (t > signedAt + expires * 1000) return deny("proof_expired");
     if (signedAt > t + 60_000) return deny("bad_proof");
     const signed = (q.get("X-Amz-SignedHeaders") ?? "").split(";");
-    if (!signed.includes("x-edge-audience") || !signed.includes("x-edge-nonce") || !signed.every((h) => h === "host" || h === "x-edge-audience" || h === "x-edge-nonce")) return deny("bad_proof");
-    const nonce = header(req, "x-edge-nonce");
+    if (!signed.includes("x-ab-audience") || !signed.includes("x-ab-nonce") || !signed.every((h) => h === "host" || h === "x-ab-audience" || h === "x-ab-nonce")) return deny("bad_proof");
+    const nonce = header(req, "x-ab-nonce");
     if (!/^[0-9a-f]{32}$/.test(nonce)) return deny("bad_proof");
     const scope = (q.get("X-Amz-Credential") ?? "").split("/");
     if (scope.length !== 5 || scope[2] !== region || scope[3] !== "sts") return deny("bad_proof");
@@ -400,7 +402,7 @@ export function createApp(deps: Deps): RequestListener {
     try {
       r = await deps.fetch(u.toString(), {
         method: "GET", redirect: "error",
-        headers: { "x-edge-audience": audience, "x-edge-nonce": nonce, accept: "application/json" },
+        headers: { "x-ab-audience": audience, "x-ab-nonce": nonce, accept: "application/json" },
         signal: AbortSignal.timeout(10_000),
       });
     } catch {
@@ -434,8 +436,8 @@ export function createApp(deps: Deps): RequestListener {
 
   type Resolved = { identity: Identity } | { caller: Caller } | null;
   async function resolveAny(req: IncomingMessage): Promise<Resolved> {
-    const proof = header(req, "x-edge-caller-proof");
-    const edgeAuth = header(req, "x-edge-auth");
+    const proof = header(req, "x-ab-caller-proof");
+    const edgeAuth = header(req, "x-ab-auth");
     const authz = header(req, "authorization");
     if (proof) {
       if (edgeAuth) return deny("ambiguous_caller");
@@ -547,7 +549,7 @@ export function createApp(deps: Deps): RequestListener {
       edge = await caller.mainToken();
       if (cls === "main") auth = edge;
       else {
-        const podId = header(req, "x-edge-pod-id");
+        const podId = header(req, "x-ab-pod-id");
         if (!POD_ID_RE.test(podId)) return deny("pod_id_required", 400);
         auth = await caller.podToken(podId);
       }

@@ -223,13 +223,13 @@ function proof(o: { host?: string; date?: number; expires?: string; signedHeader
     Action: o.action ?? 'GetCallerIdentity', Version: '2011-06-15', 'X-Amz-Algorithm': 'AWS4-HMAC-SHA256',
     'X-Amz-Credential': `AKIDFAKEFAKEFAKE/${stamp(at).slice(0, 8)}/${region}/sts/aws4_request`,
     'X-Amz-Date': stamp(at), 'X-Amz-Expires': o.expires ?? '60',
-    'X-Amz-SignedHeaders': o.signedHeaders ?? 'host;x-edge-audience;x-edge-nonce', 'X-Amz-Signature': o.sig ?? randomBytes(32).toString('hex'),
+    'X-Amz-SignedHeaders': o.signedHeaders ?? 'host;x-ab-audience;x-ab-nonce', 'X-Amz-Signature': o.sig ?? randomBytes(32).toString('hex'),
   });
   return `${o.scheme ?? 'https'}://${o.host ?? `sts.${region}.amazonaws.com`}${o.path ?? '/'}?${q}${o.extra ?? ''}`;
 }
 const nonce = (): string => randomBytes(16).toString('hex');
-const iam = (extra: Record<string, string> = {}, p = proof()) => ({ 'x-edge-caller-proof': p, 'x-edge-audience': ctx.host, 'x-edge-nonce': nonce(), ...extra });
-const cogHeaders = (pod = false) => ({ authorization: `Bearer ${pod ? POD_TOKEN : MAIN}`, 'x-edge-auth': `Bearer ${MAIN}` });
+const iam = (extra: Record<string, string> = {}, p = proof()) => ({ 'x-ab-caller-proof': p, 'x-ab-audience': ctx.host, 'x-ab-nonce': nonce(), ...extra });
+const cogHeaders = (pod = false) => ({ authorization: `Bearer ${pod ? POD_TOKEN : MAIN}`, 'x-ab-auth': `Bearer ${MAIN}` });
 const jwt = (extra: Record<string, string> = {}) => ({ authorization: `Bearer ${M2M_TOKEN}`, ...extra });
 const status = async (p: Promise<Response>): Promise<number> => (await p).status;
 const reason = async (p: Promise<Response>): Promise<string> => ((await p).json() as Promise<any>).then((j) => j.error);
@@ -286,27 +286,27 @@ describe('caller type: cognito (through CloudFront)', () => {
   });
 
   test('denied: a forged or unknown main token', async () => {
-    const res = gql(PODS, { authorization: `Bearer ${POD_TOKEN}`, 'x-edge-auth': 'Bearer forged-token-0123456789' });
+    const res = gql(PODS, { authorization: `Bearer ${POD_TOKEN}`, 'x-ab-auth': 'Bearer forged-token-0123456789' });
     assert.equal(await reason(res), 'bad_token');
     assert.equal(ctx.appsync.length, 0, 'nothing reaches AppSync');
   });
 
   test('denied: malformed bearer values', async () => {
     for (const v of ['Basic abc', 'Bearer', 'Bearer a b', 'Bearer short', `Bearer ${'a'.repeat(9000)}`, 'Bearer tokén-0123456789']) {
-      assert.equal(await status(gql(PODS, { 'x-edge-auth': v }).catch(() => ({ status: 403 }) as Response)), 403, v.slice(0, 12));
+      assert.equal(await status(gql(PODS, { 'x-ab-auth': v }).catch(() => ({ status: 403 }) as Response)), 403, v.slice(0, 12));
     }
   });
 
   test('denied: a machine-to-machine token in the user slot', async () => {
-    assert.equal(await reason(gql(PODS, { 'x-edge-auth': `Bearer ${M2M_TOKEN}` })), 'bad_token');
+    assert.equal(await reason(gql(PODS, { 'x-ab-auth': `Bearer ${M2M_TOKEN}` })), 'bad_token');
   });
 
   test('denied: a Pod operation without a Pod token', async () => {
-    assert.equal(await reason(gql(BOARDS, { 'x-edge-auth': `Bearer ${MAIN}` })), 'bad_token');
+    assert.equal(await reason(gql(BOARDS, { 'x-ab-auth': `Bearer ${MAIN}` })), 'bad_token');
   });
 
-  test('denied: x-edge-auth together with a caller proof is ambiguous', async () => {
-    assert.equal(await reason(gql(PODS, iam({ 'x-edge-auth': `Bearer ${MAIN}` }))), 'ambiguous_caller');
+  test('denied: x-ab-auth together with a caller proof is ambiguous', async () => {
+    assert.equal(await reason(gql(PODS, iam({ 'x-ab-auth': `Bearer ${MAIN}` }))), 'ambiguous_caller');
   });
 
   test('S3: allowed for a bucket of the profile Pod, denied for another profile bucket', async () => {
@@ -323,7 +323,7 @@ describe('caller type: cognito (through CloudFront)', () => {
 
 describe('caller type: iam (direct SigV4 plus caller proof)', () => {
   test('allowed: a fresh proof for a linked role is forwarded with the exchanged Pod token', async () => {
-    const res = await gql(BOARDS, iam({ 'x-edge-pod-id': 'pod-role-1' }));
+    const res = await gql(BOARDS, iam({ 'x-ab-pod-id': 'pod-role-1' }));
     assert.equal(res.status, 200);
     const pod = ctx.appsync.find((a) => a.auth === `Bearer ${POD_EXCHANGED}-pod-role-1`);
     assert.ok(pod, 'the Pod token reached AppSync');
@@ -367,14 +367,14 @@ describe('caller type: iam (direct SigV4 plus caller proof)', () => {
   });
 
   test('denied: audience mismatch, missing audience, and a proof that does not sign the audience header', async () => {
-    assert.equal(await reason(gql(PODS, { ...iam(), 'x-edge-audience': 'other.example.invalid' })), 'bad_audience');
-    assert.equal(await reason(gql(PODS, { 'x-edge-caller-proof': proof() })), 'bad_audience');
+    assert.equal(await reason(gql(PODS, { ...iam(), 'x-ab-audience': 'other.example.invalid' })), 'bad_audience');
+    assert.equal(await reason(gql(PODS, { 'x-ab-caller-proof': proof() })), 'bad_audience');
     assert.equal(await reason(gql(PODS, iam({}, proof({ signedHeaders: 'host' })))), 'bad_proof');
-    assert.equal(await reason(gql(PODS, iam({}, proof({ signedHeaders: 'host;x-edge-audience;x-amz-date' })))), 'bad_proof');
+    assert.equal(await reason(gql(PODS, iam({}, proof({ signedHeaders: 'host;x-ab-audience;x-amz-date' })))), 'bad_proof');
   });
 
   test('denied: the audience is compared with the Host the function sees, case-insensitively', async () => {
-    assert.equal(await status(gql(PODS, { ...iam(), 'x-edge-audience': ctx.host.toUpperCase() })), 200);
+    assert.equal(await status(gql(PODS, { ...iam(), 'x-ab-audience': ctx.host.toUpperCase() })), 200);
   });
 
   test('denied: any STS host outside the allow-list', async () => {
@@ -454,9 +454,9 @@ describe('caller type: iam (direct SigV4 plus caller proof)', () => {
     assert.equal(await reason(gql(PODS, iam())), 'not_linked');
   });
 
-  test('a Pod operation needs a valid X-Edge-Pod-Id', async () => {
+  test('a Pod operation needs a valid X-AB-Pod-Id', async () => {
     for (const v of ['', 'has space', 'a'.repeat(129), 'a/b', '<x>']) {
-      assert.equal(await status(gql(BOARDS, iam(v ? { 'x-edge-pod-id': v } : {}))), 400, v);
+      assert.equal(await status(gql(BOARDS, iam(v ? { 'x-ab-pod-id': v } : {}))), 400, v);
     }
   });
 
@@ -467,7 +467,7 @@ describe('caller type: iam (direct SigV4 plus caller proof)', () => {
 
 describe('caller type: agentcore-jwt (Cognito JWT through CloudFront)', () => {
   test('allowed: a client linked to a profile gets the profile Pod token', async () => {
-    assert.equal(await status(gql(BOARDS, jwt({ 'x-edge-pod-id': 'pod-m2m-1' }))), 200);
+    assert.equal(await status(gql(BOARDS, jwt({ 'x-ab-pod-id': 'pod-m2m-1' }))), 200);
     const seen = ctx.appsync.find((a) => a.auth === `Bearer ${POD_EXCHANGED}-pod-m2m-1`);
     assert.ok(seen && seen.edge === `Bearer ${REFRESHED}`);
     assert.deepEqual(ctx.decrypts[0].EncryptionContext, { profileId: 'profile-m2m', pk: M2M_LINK });
@@ -480,7 +480,7 @@ describe('caller type: agentcore-jwt (Cognito JWT through CloudFront)', () => {
     assert.equal(await reason(gql(PODS, jwt())), 'not_linked');
   });
 
-  test('denied: a Pod operation without X-Edge-Pod-Id', async () => {
+  test('denied: a Pod operation without X-AB-Pod-Id', async () => {
     assert.equal(await status(gql(BOARDS, jwt())), 400);
   });
 
@@ -546,7 +546,7 @@ describe('links: store, KMS and Cognito failures', () => {
 
   test('a failed Pod token exchange is a 403', async () => {
     ctx.podExchangeFails = true;
-    assert.equal(await reason(gql(BOARDS, iam({ 'x-edge-pod-id': 'pod-role-1' }))), 'pod_exchange_failed');
+    assert.equal(await reason(gql(BOARDS, iam({ 'x-ab-pod-id': 'pod-role-1' }))), 'pod_exchange_failed');
   });
 });
 
@@ -559,7 +559,7 @@ describe('token selection and the Pod token exchange', () => {
   });
 
   test('a Pod operation exchanges: createExchangeCode then consumeExchangeCode, both with the main token', async () => {
-    await gql(BOARDS, iam({ 'x-edge-pod-id': 'pod-role-1' }));
+    await gql(BOARDS, iam({ 'x-ab-pod-id': 'pod-role-1' }));
     const calls = ctx.appsync.map((a) => a.query.match(/pods_(create|consume)ExchangeCode|boards_getMyBoards/)?.[0]);
     assert.deepEqual(calls, ['pods_createExchangeCode', 'pods_consumeExchangeCode', 'boards_getMyBoards']);
     assert.equal(ctx.appsync[0]!.auth, `Bearer ${REFRESHED}`);
@@ -568,9 +568,9 @@ describe('token selection and the Pod token exchange', () => {
   });
 
   test('Pod and main tokens are cached per link and Pod, and refreshed once', async () => {
-    await gql(BOARDS, iam({ 'x-edge-pod-id': 'pod-role-1' }));
-    await gql(BOARDS, iam({ 'x-edge-pod-id': 'pod-role-1' }));
-    await gql(BOARDS, iam({ 'x-edge-pod-id': 'pod-role-2' }));
+    await gql(BOARDS, iam({ 'x-ab-pod-id': 'pod-role-1' }));
+    await gql(BOARDS, iam({ 'x-ab-pod-id': 'pod-role-1' }));
+    await gql(BOARDS, iam({ 'x-ab-pod-id': 'pod-role-2' }));
     const exchanges = ctx.appsync.filter((a) => a.query.includes('createExchangeCode'));
     assert.equal(exchanges.length, 2, 'one exchange per Pod');
     assert.equal(ctx.fetches.filter((u) => u.includes('/oauth2/token')).length, 1, 'one refresh');
@@ -745,25 +745,25 @@ describe('S3 and S5: the proof carries a nonce, and STS verifies it before anyth
   });
 
   test('the nonce header is required, exactly 32 lowercase hex characters, and must be a signed header', async () => {
-    const base = { 'x-edge-caller-proof': proof(), 'x-edge-audience': ctx.host };
+    const base = { 'x-ab-caller-proof': proof(), 'x-ab-audience': ctx.host };
     assert.equal(await reason(gql(PODS, base)), 'bad_proof', 'missing nonce header');
     for (const n of ['', 'abc', 'A'.repeat(32), 'g'.repeat(32), 'a'.repeat(31), 'a'.repeat(33)]) {
-      assert.equal(await reason(gql(PODS, { 'x-edge-caller-proof': proof(), 'x-edge-audience': ctx.host, 'x-edge-nonce': n })), 'bad_proof', JSON.stringify(n));
+      assert.equal(await reason(gql(PODS, { 'x-ab-caller-proof': proof(), 'x-ab-audience': ctx.host, 'x-ab-nonce': n })), 'bad_proof', JSON.stringify(n));
     }
-    assert.equal(await reason(gql(PODS, iam({}, proof({ signedHeaders: 'host;x-edge-audience' })))), 'bad_proof', 'the old two-header proof is refused');
-    assert.equal(await reason(gql(PODS, iam({}, proof({ signedHeaders: 'host;x-edge-nonce' })))), 'bad_proof', 'audience must be signed');
-    assert.equal(await reason(gql(PODS, iam({}, proof({ signedHeaders: 'host;x-edge-audience;x-edge-nonce;x-amz-date' })))), 'bad_proof');
+    assert.equal(await reason(gql(PODS, iam({}, proof({ signedHeaders: 'host;x-ab-audience' })))), 'bad_proof', 'the old two-header proof is refused');
+    assert.equal(await reason(gql(PODS, iam({}, proof({ signedHeaders: 'host;x-ab-nonce' })))), 'bad_proof', 'audience must be signed');
+    assert.equal(await reason(gql(PODS, iam({}, proof({ signedHeaders: 'host;x-ab-audience;x-ab-nonce;x-amz-date' })))), 'bad_proof');
     assert.equal(ctx.fetches.length, 0, 'nothing reaches STS for a malformed proof');
-    assert.equal(await status(gql(PODS, iam({}, proof({ signedHeaders: 'host;x-edge-audience;x-edge-nonce' })))), 200);
+    assert.equal(await status(gql(PODS, iam({}, proof({ signedHeaders: 'host;x-ab-audience;x-ab-nonce' })))), 200);
   });
 
   test('both the audience and the nonce are forwarded to STS, and nothing else from the caller', async () => {
     const headers = iam();
     await gql(PODS, headers);
     const sent = ctx.stsHeaders.at(-1)!;
-    assert.equal(sent['x-edge-nonce'], headers['x-edge-nonce']);
-    assert.equal(sent['x-edge-audience'], ctx.host);
-    assert.deepEqual(Object.keys(sent).sort(), ['accept', 'x-edge-audience', 'x-edge-nonce']);
+    assert.equal(sent['x-ab-nonce'], headers['x-ab-nonce']);
+    assert.equal(sent['x-ab-audience'], ctx.host);
+    assert.deepEqual(Object.keys(sent).sort(), ['accept', 'x-ab-audience', 'x-ab-nonce']);
   });
 
   test('S5: STS verifies first and the replay item is written after, so a rejected proof costs no write', async () => {
@@ -929,7 +929,7 @@ describe('I7: link confirmation (POST /links/confirm)', () => {
     seed(NEW_ROLE_LINK);
     const h = (): Record<string, string> => newRoleIam();
     assert.equal(await reason(gql(PODS, h())), 'not_linked');
-    assert.equal(await reason(gql(BOARDS, { ...h(), 'x-edge-pod-id': 'pod-role-1' })), 'not_linked');
+    assert.equal(await reason(gql(BOARDS, { ...h(), 'x-ab-pod-id': 'pod-role-1' })), 'not_linked');
     assert.equal(await reason(sign(GOOD_KEY, 'pod-role-1', h())), 'not_linked');
     assert.equal(ctx.assumed.length, 0);
     assert.equal(ctx.appsync.length, 0);
@@ -998,7 +998,7 @@ describe('operation classification (route-contract section 2)', () => {
 describe('logs', () => {
   test('one structured line per request, with the request ID and decision, and no secrets', async () => {
     await gql(PODS, { ...cogHeaders(), 'lambda-web-request-id': 'req-123' });
-    await gql(BOARDS, iam({ 'x-edge-pod-id': 'pod-role-1' }));
+    await gql(BOARDS, iam({ 'x-ab-pod-id': 'pod-role-1' }));
     await gql(PODS, iam({}, proof({ expires: '600' })));
     await gql(PODS, { authorization: 'Bearer fake-invalid-0123456789' });
     await sign(GOOD_KEY, 'pod-role-1', iam());

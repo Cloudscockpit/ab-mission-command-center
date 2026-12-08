@@ -157,8 +157,7 @@ class DefaultModeTests(EdgeModeTestCase):
         self.assertEqual(h["authorization"], "Bearer " + ACCESS_TOKEN)
         self.assertEqual(h["x-edge-auth"], "Bearer " + ACCESS_TOKEN)
         for name in h:
-            self.assertFalse(name.startswith("x-amz-") or name.startswith("x-edge-caller") or name == "x-edge-audience"
-                             or name == "x-edge-pod-id", name)
+            self.assertFalse(name.startswith("x-amz-") or name.startswith("x-ab-"), name)
 
     def test_pod_exchange_is_still_done_by_the_plugin(self):
         s = self.settings(creds={})
@@ -204,9 +203,24 @@ class CognitoModeTests(EdgeModeTestCase):
         (req,) = rec.requests
         self.assertEqual(req.full_url, BACKEND + "/s3/sign")
         h = headers_of(req)
-        self.assertEqual(h["x-edge-auth"], "Bearer " + ACCESS_TOKEN)
+        self.assertEqual(h["x-ab-auth"], "Bearer " + ACCESS_TOKEN)
         self.assertEqual(h["authorization"], "Bearer " + ACCESS_TOKEN)
-        self.assertFalse([n for n in h if n.startswith("x-amz-") or n == "x-edge-caller-proof"])
+        self.assertFalse([n for n in h if n.startswith("x-amz-") or n == "x-ab-caller-proof"])
+
+    def test_no_request_to_the_backend_names_a_header_cloudfront_reserves(self):
+        # The backend sits behind CloudFront, which refuses X-Edge-* in its policies; only the existing
+        # edge Worker takes X-Edge-Auth (DefaultModeTests).
+        os.environ["ACTIONBOARD_ACCESS_TOKEN"] = ACCESS_TOKEN
+        s = self.settings(creds={}, env={"ACTIONBOARD_EDGE_BACKEND": BACKEND})
+        rec = Recorder({"/s3/sign": {"url": "https://bucket.s3.example.invalid/k", "region": "ap-southeast-1"},
+                        "/graphql": {"data": {"ok": True}}})
+        submit_mission.edge_http(s, "/s3/sign", {"bucket": "b", "key": "k", "method": "GET"}, opener=rec)
+        submit_mission.graphql_request(s["endpoint"], s["api_key"], "query { a }", bearer_token=ACCESS_TOKEN, opener=rec)
+        self.assertEqual(len(rec.requests), 2)
+        for req in rec.requests:
+            h = headers_of(req)
+            self.assertEqual([n for n in h if n.startswith("x-edge-")], [], req.full_url)
+            self.assertEqual(h["x-ab-auth"], "Bearer " + ACCESS_TOKEN, req.full_url)
 
     def test_the_plugin_still_exchanges_pod_tokens_in_cognito_mode(self):
         s = self.settings(creds={}, env={"ACTIONBOARD_EDGE_BACKEND": BACKEND, "ACTIONBOARD_EDGE_AUTH": "cognito"})
@@ -354,8 +368,8 @@ def verify_proof(testcase, proof, audience, secret, nonce, region="us-east-1"):
     testcase.assertEqual(parts.path, "/")
     signature = q.pop("X-Amz-Signature")
     canonical_query = "&".join("%s=%s" % (urllib.parse.quote(k, safe="-_.~"), urllib.parse.quote(q[k], safe="-_.~")) for k in sorted(q))
-    canonical = "\n".join(["GET", "/", canonical_query, "host:%s\nx-edge-audience:%s\nx-edge-nonce:%s\n" % (parts.netloc, audience, nonce),
-                           "host;x-edge-audience;x-edge-nonce", hashlib.sha256(b"").hexdigest()])
+    canonical = "\n".join(["GET", "/", canonical_query, "host:%s\nx-ab-audience:%s\nx-ab-nonce:%s\n" % (parts.netloc, audience, nonce),
+                           "host;x-ab-audience;x-ab-nonce", hashlib.sha256(b"").hexdigest()])
     date = q["X-Amz-Date"][:8]
     scope = "%s/%s/sts/aws4_request" % (date, region)
     to_sign = "\n".join(["AWS4-HMAC-SHA256", q["X-Amz-Date"], scope, hashlib.sha256(canonical.encode("utf-8")).hexdigest()])
@@ -393,8 +407,8 @@ class IamModeTests(EdgeModeTestCase):
         req = self.call(self.iam_settings())
         h = headers_of(req)
         self.assertEqual(req.full_url, IAM_BACKEND + "/graphql")
-        self.assertEqual(h["x-edge-audience"], IAM_HOST)
-        self.assertTrue(h["x-edge-caller-proof"].startswith("https://sts.us-east-1.amazonaws.com/?"))
+        self.assertEqual(h["x-ab-audience"], IAM_HOST)
+        self.assertTrue(h["x-ab-caller-proof"].startswith("https://sts.us-east-1.amazonaws.com/?"))
         self.assertEqual(h["x-amz-content-sha256"], hashlib.sha256(req.data).hexdigest())
         self.assertEqual(h["x-amz-security-token"], AWS_SESSION)
         self.assertEqual(h["x-amz-date"], "20261205T120000Z")
@@ -403,7 +417,7 @@ class IamModeTests(EdgeModeTestCase):
     def test_no_actionboard_token_is_sent_and_no_bearer_authorization(self):
         for path in ("/graphql", "/s3/sign"):
             h = headers_of(self.call(self.iam_settings(), path))
-            self.assertNotIn("x-edge-auth", h)
+            self.assertNotIn("x-ab-auth", h)
             self.assertNotIn("bearer", h["authorization"].lower())
             self.assertTrue(h["authorization"].startswith("AWS4-HMAC-SHA256"))
             self.assertFalse(any(ACCESS_TOKEN in v for v in h.values()), "the ActionBoard token is not sent")
@@ -413,30 +427,30 @@ class IamModeTests(EdgeModeTestCase):
         info = verify_sigv4(self, req, AWS_SECRET)
         self.assertEqual(info["access_key"], AWS_KEY)
         self.assertEqual(info["region"], "us-east-1")
-        for name in ("host", "x-amz-content-sha256", "x-amz-date", "x-amz-security-token", "x-edge-audience", "x-edge-caller-proof", "content-type"):
+        for name in ("host", "x-amz-content-sha256", "x-amz-date", "x-amz-security-token", "x-ab-audience", "x-ab-caller-proof", "content-type"):
             self.assertIn(name, info["signed"])
 
     def test_the_proof_has_the_documented_shape_and_verifies_independently(self):
         req = self.call(self.iam_settings())
-        proof = headers_of(req)["x-edge-caller-proof"]
-        nonce = headers_of(req)["x-edge-nonce"]
+        proof = headers_of(req)["x-ab-caller-proof"]
+        nonce = headers_of(req)["x-ab-nonce"]
         self.assertRegex(nonce, r"^[0-9a-f]{32}$")
         q = verify_proof(self, proof, IAM_HOST, AWS_SECRET, nonce)
         self.assertEqual(q["Action"], "GetCallerIdentity")
         self.assertEqual(q["X-Amz-Expires"], "60")
-        self.assertEqual(q["X-Amz-SignedHeaders"], "host;x-edge-audience;x-edge-nonce")
+        self.assertEqual(q["X-Amz-SignedHeaders"], "host;x-ab-audience;x-ab-nonce")
         self.assertEqual(q["X-Amz-Date"], "20261205T120000Z")
         self.assertTrue(q["X-Amz-Credential"].startswith(AWS_KEY + "/20261205/us-east-1/sts/aws4_request"))
         self.assertEqual(q["X-Amz-Security-Token"], AWS_SESSION)
         self.assertLessEqual(len(proof), 4096)
         self.assertNotIn("#", proof)
 
-    def test_x_edge_audience_is_a_signed_header_of_the_proof_and_equals_the_endpoint_host(self):
+    def test_x_ab_audience_is_a_signed_header_of_the_proof_and_equals_the_endpoint_host(self):
         req = self.call(self.iam_settings())
-        proof = headers_of(req)["x-edge-caller-proof"]
+        proof = headers_of(req)["x-ab-caller-proof"]
         _, q = proof_params(proof)
-        self.assertIn("x-edge-audience", q["X-Amz-SignedHeaders"].split(";"))
-        nonce = headers_of(req)["x-edge-nonce"]
+        self.assertIn("x-ab-audience", q["X-Amz-SignedHeaders"].split(";"))
+        nonce = headers_of(req)["x-ab-nonce"]
         with self.assertRaises(AssertionError):
             verify_proof(self, proof, "other.example.invalid", AWS_SECRET, nonce)
         with self.assertRaises(AssertionError):
@@ -446,13 +460,13 @@ class IamModeTests(EdgeModeTestCase):
         del os.environ["AWS_SESSION_TOKEN"]
         h = headers_of(self.call(self.iam_settings()))
         self.assertNotIn("x-amz-security-token", h)
-        self.assertNotIn("X-Amz-Security-Token", proof_params(h["x-edge-caller-proof"])[1])
+        self.assertNotIn("X-Amz-Security-Token", proof_params(h["x-ab-caller-proof"])[1])
 
     def test_a_host_without_a_region_uses_the_caller_region(self):
         os.environ["AWS_REGION"] = "eu-west-1"
         req = self.call(self.iam_settings("https://abc123.example.invalid"))
         h = headers_of(req)
-        self.assertTrue(h["x-edge-caller-proof"].startswith("https://sts.eu-west-1.amazonaws.com/?"))
+        self.assertTrue(h["x-ab-caller-proof"].startswith("https://sts.eu-west-1.amazonaws.com/?"))
         self.assertIn("/eu-west-1/lambda/aws4_request", h["authorization"])
 
     def test_a_missing_region_is_an_error_that_names_the_fix(self):
@@ -475,8 +489,8 @@ class IamModeTests(EdgeModeTestCase):
         self.assertEqual(token, submit_mission.EDGE_IDENTITY_PLACEHOLDER)
         self.assertNotEqual(token, ACCESS_TOKEN)
         req = self.call(s)
-        self.assertEqual(headers_of(req)["x-edge-pod-id"], "pod-test-1")
-        self.assertIn("x-edge-pod-id", verify_sigv4(self, req, AWS_SECRET)["signed"])
+        self.assertEqual(headers_of(req)["x-ab-pod-id"], "pod-test-1")
+        self.assertIn("x-ab-pod-id", verify_sigv4(self, req, AWS_SECRET)["signed"])
 
     def test_the_placeholder_main_token_is_not_the_environment_token(self):
         s = self.iam_settings()
@@ -488,7 +502,7 @@ class IamModeTests(EdgeModeTestCase):
         submit_mission.graphql_request(s["endpoint"], s["api_key"], "query { a }", bearer_token=submit_mission.EDGE_IDENTITY_PLACEHOLDER, opener=rec)
         h = headers_of(rec.requests[0])
         self.assertTrue(h["authorization"].startswith("AWS4-HMAC-SHA256"))
-        self.assertNotIn("x-edge-auth", h)
+        self.assertNotIn("x-ab-auth", h)
         self.assertNotIn(submit_mission.EDGE_IDENTITY_PLACEHOLDER, " ".join(h.values()))
         verify_sigv4(self, rec.requests[0], AWS_SECRET)
 
@@ -498,7 +512,7 @@ class IamModeTests(EdgeModeTestCase):
         url, region = submit_mission.edge_presign(s, "bucket", "PremiumBoardKB/a", "PUT", opener=rec)
         self.assertEqual(rec.requests[0].full_url, IAM_BACKEND + "/s3/sign")
         self.assertEqual(region, "us-east-1")
-        self.assertIn("x-edge-caller-proof", headers_of(rec.requests[0]))
+        self.assertIn("x-ab-caller-proof", headers_of(rec.requests[0]))
 
     def test_the_signing_helpers_are_deterministic_only_for_a_fixed_nonce(self):
         creds = {"access_key": AWS_KEY, "secret_key": AWS_SECRET, "session_token": AWS_SESSION}
@@ -515,19 +529,19 @@ class IamModeTests(EdgeModeTestCase):
         first, second = self.call(s), self.call(s)
         h1, h2 = headers_of(first), headers_of(second)
         self.assertEqual(h1["x-amz-date"], h2["x-amz-date"], "same second, same clock")
-        self.assertNotEqual(h1["x-edge-nonce"], h2["x-edge-nonce"])
-        self.assertNotEqual(h1["x-edge-caller-proof"], h2["x-edge-caller-proof"])
+        self.assertNotEqual(h1["x-ab-nonce"], h2["x-ab-nonce"])
+        self.assertNotEqual(h1["x-ab-caller-proof"], h2["x-ab-caller-proof"])
         sig = lambda p: proof_params(p)[1]["X-Amz-Signature"]  # noqa: E731
-        self.assertNotEqual(sig(h1["x-edge-caller-proof"]), sig(h2["x-edge-caller-proof"]))
+        self.assertNotEqual(sig(h1["x-ab-caller-proof"]), sig(h2["x-ab-caller-proof"]))
         verify_sigv4(self, second, AWS_SECRET)
 
     def test_the_nonce_is_a_signed_header_of_the_request_signature_too(self):
         info = verify_sigv4(self, self.call(self.iam_settings()), AWS_SECRET)
-        self.assertIn("x-edge-nonce", info["signed"])
+        self.assertIn("x-ab-nonce", info["signed"])
 
     def test_every_request_in_a_row_gets_a_fresh_nonce(self):
         s = self.iam_settings()
-        nonces = {headers_of(self.call(s))["x-edge-nonce"] for _ in range(20)}
+        nonces = {headers_of(self.call(s))["x-ab-nonce"] for _ in range(20)}
         self.assertEqual(len(nonces), 20)
 
     def test_botocore_credentials_are_used_only_when_the_standard_library_finds_none(self):
@@ -617,17 +631,17 @@ class AgentcoreJwtModeTests(EdgeModeTestCase):
         self.assertEqual(req.full_url, BACKEND + "/graphql")
         h = headers_of(req)
         self.assertEqual(h["authorization"], "Bearer " + FAKE_JWT)
-        self.assertNotIn("x-edge-auth", h)
-        self.assertNotIn("x-edge-caller-proof", h)
+        self.assertNotIn("x-ab-auth", h)
+        self.assertNotIn("x-ab-caller-proof", h)
         self.assertFalse([n for n in h if n.startswith("x-amz-")])
         self.assertFalse(any(ACCESS_TOKEN in v for v in h.values()))
 
-    def test_the_pod_is_named_in_x_edge_pod_id(self):
+    def test_the_pod_is_named_in_x_ab_pod_id(self):
         s = self.jwt_settings()
         submit_mission.ensure_pod_id_token(s, submit_mission.ensure_main_token(s), "pod-test-2")
         rec = Recorder()
         submit_mission.edge_http(s, "/graphql", {"query": "query { a }"}, opener=rec)
-        self.assertEqual(headers_of(rec.requests[0])["x-edge-pod-id"], "pod-test-2")
+        self.assertEqual(headers_of(rec.requests[0])["x-ab-pod-id"], "pod-test-2")
 
     def test_graphql_requests_use_the_jwt_and_drop_the_plugin_bearer(self):
         s = self.jwt_settings()
@@ -635,7 +649,7 @@ class AgentcoreJwtModeTests(EdgeModeTestCase):
         submit_mission.graphql_request(s["endpoint"], s["api_key"], "query { a }", bearer_token=submit_mission.EDGE_IDENTITY_PLACEHOLDER, opener=rec)
         h = headers_of(rec.requests[0])
         self.assertEqual(h["authorization"], "Bearer " + FAKE_JWT)
-        self.assertNotIn("x-edge-auth", h)
+        self.assertNotIn("x-ab-auth", h)
 
     def test_a_missing_jwt_is_an_error_naming_the_variable_and_never_a_silent_unauthenticated_call(self):
         s = self.jwt_settings()
@@ -971,8 +985,8 @@ class ConfirmLinkTests(EdgeModeTestCase):
         self.assertEqual(body, {"code": CONFIRM_CODE})
         h = headers_of(req)
         self.assertTrue(h["authorization"].startswith("AWS4-HMAC-SHA256"))
-        self.assertRegex(h["x-edge-nonce"], r"^[0-9a-f]{32}$")
-        self.assertIn("x-edge-caller-proof", h)
+        self.assertRegex(h["x-ab-nonce"], r"^[0-9a-f]{32}$")
+        self.assertIn("x-ab-caller-proof", h)
         self.assertFalse(any(ACCESS_TOKEN in v for v in h.values()), "no ActionBoard token is sent")
 
     def test_the_code_from_standard_input_works_and_is_trimmed(self):

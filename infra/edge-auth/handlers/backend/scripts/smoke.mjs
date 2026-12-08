@@ -76,7 +76,7 @@ const deps = {
     if (u.startsWith("https://auth.example.test/oauth2/token"))
       return Response.json({ access_token: REFRESHED, expires_in: 3600 });
     if (u.startsWith("https://sts.us-east-1.amazonaws.com/")) {
-      if (init.headers["x-edge-audience"] === undefined || !/^[0-9a-f]{32}$/.test(init.headers["x-edge-nonce"] ?? "")) return new Response("no", { status: 403 });
+      if (init.headers["x-ab-audience"] === undefined || !/^[0-9a-f]{32}$/.test(init.headers["x-ab-nonce"] ?? "")) return new Response("no", { status: 403 });
       if (u.includes("X-Amz-Signature=" + "0".repeat(64))) return new Response("no", { status: 403 });
       const role = u.includes("AKIDNEWROLE") ? "new-role" : "agent-role";
       return Response.json({ GetCallerIdentityResponse: { GetCallerIdentityResult: { Arn: `arn:aws:sts::111122223333:assumed-role/${role}/sess` } } });
@@ -92,6 +92,7 @@ const deps = {
     throw new Error("unexpected fetch");
   },
   now: () => Date.now(),
+  appsyncApiKey: async () => "da2-smoke-not-a-key",
   log: (e) => logs.push(JSON.stringify(e)),
 };
 
@@ -105,7 +106,7 @@ const proof = (opts = {}) => {
   const q = new URLSearchParams({
     Action: "GetCallerIdentity", Version: "2011-06-15", "X-Amz-Algorithm": "AWS4-HMAC-SHA256",
     "X-Amz-Credential": `${opts.ak ?? "AKIDEXAMPLE"}/20261205/us-east-1/sts/aws4_request`, "X-Amz-Date": opts.date ?? stamp(),
-    "X-Amz-Expires": "60", "X-Amz-SignedHeaders": opts.signed ?? "host;x-edge-audience;x-edge-nonce", "X-Amz-Signature": opts.sig ?? randomBytes(32).toString("hex"),
+    "X-Amz-Expires": "60", "X-Amz-SignedHeaders": opts.signed ?? "host;x-ab-audience;x-ab-nonce", "X-Amz-Signature": opts.sig ?? randomBytes(32).toString("hex"),
   });
   return `https://${opts.host ?? "sts.us-east-1.amazonaws.com"}/?${q}`;
 };
@@ -123,24 +124,24 @@ const check = async (name, promise, want) => {
 };
 
 // cognito: allowed, then denied
-await check("cognito allow main op", post("/graphql", { query: PODS }, { authorization: `Bearer ${MAIN}`, "x-edge-auth": `Bearer ${MAIN}` }), 200);
-await check("cognito allow pod op", post("/graphql", { query: BOARDS }, { authorization: `Bearer ${POD}0123456789`, "x-edge-auth": `Bearer ${MAIN}` }), 200);
-await check("cognito deny forged main token", post("/graphql", { query: PODS }, { authorization: `Bearer ${POD}0123456789`, "x-edge-auth": `Bearer forged-token-0123456789` }), 403);
+await check("cognito allow main op", post("/graphql", { query: PODS }, { authorization: `Bearer ${MAIN}`, "x-ab-auth": `Bearer ${MAIN}` }), 200);
+await check("cognito allow pod op", post("/graphql", { query: BOARDS }, { authorization: `Bearer ${POD}0123456789`, "x-ab-auth": `Bearer ${MAIN}` }), 200);
+await check("cognito deny forged main token", post("/graphql", { query: PODS }, { authorization: `Bearer ${POD}0123456789`, "x-ab-auth": `Bearer forged-token-0123456789` }), 403);
 // iam: allowed, replay denied, wrong audience, bad sts host, stale
 const p1 = proof();
-await check("iam allow pod op", post("/graphql", { query: BOARDS }, { "x-edge-caller-proof": p1, "x-edge-audience": host, "x-edge-nonce": nonce(), "x-edge-pod-id": "pod-1" }), 200);
-await check("iam deny replayed proof", post("/graphql", { query: BOARDS }, { "x-edge-caller-proof": p1, "x-edge-audience": host, "x-edge-nonce": nonce(), "x-edge-pod-id": "pod-1" }), 403);
-await check("iam deny wrong audience", post("/graphql", { query: BOARDS }, { "x-edge-caller-proof": proof(), "x-edge-audience": "other.example.test", "x-edge-pod-id": "pod-1" }), 403);
-await check("iam deny non-STS host", post("/graphql", { query: BOARDS }, { "x-edge-caller-proof": proof({ host: "evil.example.test" }), "x-edge-audience": host, "x-edge-nonce": nonce(), "x-edge-pod-id": "pod-1" }), 403);
-await check("iam deny stale proof", post("/graphql", { query: BOARDS }, { "x-edge-caller-proof": proof({ date: "20200101T000000Z" }), "x-edge-audience": host, "x-edge-nonce": nonce(), "x-edge-pod-id": "pod-1" }), 403);
+await check("iam allow pod op", post("/graphql", { query: BOARDS }, { "x-ab-caller-proof": p1, "x-ab-audience": host, "x-ab-nonce": nonce(), "x-ab-pod-id": "pod-1" }), 200);
+await check("iam deny replayed proof", post("/graphql", { query: BOARDS }, { "x-ab-caller-proof": p1, "x-ab-audience": host, "x-ab-nonce": nonce(), "x-ab-pod-id": "pod-1" }), 403);
+await check("iam deny wrong audience", post("/graphql", { query: BOARDS }, { "x-ab-caller-proof": proof(), "x-ab-audience": "other.example.test", "x-ab-pod-id": "pod-1" }), 403);
+await check("iam deny non-STS host", post("/graphql", { query: BOARDS }, { "x-ab-caller-proof": proof({ host: "evil.example.test" }), "x-ab-audience": host, "x-ab-nonce": nonce(), "x-ab-pod-id": "pod-1" }), 403);
+await check("iam deny stale proof", post("/graphql", { query: BOARDS }, { "x-ab-caller-proof": proof({ date: "20200101T000000Z" }), "x-ab-audience": host, "x-ab-nonce": nonce(), "x-ab-pod-id": "pod-1" }), 403);
 // agentcore-jwt
-await check("jwt allow pod op", post("/graphql", { query: BOARDS }, { authorization: "Bearer m2m-ok-0123456789", "x-edge-pod-id": "pod-2" }), 200);
-await check("jwt deny unlinked client", post("/graphql", { query: BOARDS }, { authorization: "Bearer m2m-other-0123456789", "x-edge-pod-id": "pod-2" }), 403);
+await check("jwt allow pod op", post("/graphql", { query: BOARDS }, { authorization: "Bearer m2m-ok-0123456789", "x-ab-pod-id": "pod-2" }), 200);
+await check("jwt deny unlinked client", post("/graphql", { query: BOARDS }, { authorization: "Bearer m2m-other-0123456789", "x-ab-pod-id": "pod-2" }), 403);
 // anonymous sign-in and deny
 await check("anon allow sign-in op", post("/graphql", { query: "mutation Auth_login($i: X!) { auth_login(input: $i) { success } }" }, {}), 200);
 await check("anon deny app op", post("/graphql", { query: BOARDS }, {}), 403);
 // s3 sign
-const sign = (key, bucket = "pod-abc", proofv = proof()) => post("/s3/sign", { bucket, key, method: "PUT", expiresIn: 900, region: "us-east-1" }, { "x-edge-caller-proof": proofv, "x-edge-audience": host, "x-edge-nonce": nonce() });
+const sign = (key, bucket = "pod-abc", proofv = proof()) => post("/s3/sign", { bucket, key, method: "PUT", expiresIn: 900, region: "us-east-1" }, { "x-ab-caller-proof": proofv, "x-ab-audience": host, "x-ab-nonce": nonce() });
 const GOOD = "PremiumBoardKB/Boards/Investor+Boards/board1/files/1-a.txt";
 await check("s3 allow real-layout key in profile pod bucket", sign(GOOD), 200);
 const pol = JSON.parse(assumed.at(-1).Policy);
@@ -149,11 +150,11 @@ await check("s3 deny bucket of a pod the profile lacks", sign(GOOD, "pod-zzz"), 
 await check("s3 deny key outside allowed prefixes", sign("prof1/board/files/a.txt"), 403);
 await check("s3 deny dot segments", sign("PremiumBoardKB/../x/a"), 403);
 await check("s3 deny bucket outside pattern", sign(GOOD, "other-bucket"), 403);
-// S3: proof must sign x-edge-nonce; STS verification precedes the replay write (S5)
-await check("iam deny proof without nonce in signed headers", post("/graphql", { query: BOARDS }, { "x-edge-caller-proof": proof({ signed: "host;x-edge-audience" }), "x-edge-audience": host, "x-edge-nonce": nonce(), "x-edge-pod-id": "pod-1" }), 403);
-await check("iam deny missing nonce header", post("/graphql", { query: BOARDS }, { "x-edge-caller-proof": proof(), "x-edge-audience": host, "x-edge-pod-id": "pod-1" }), 403);
+// S3: proof must sign x-ab-nonce; STS verification precedes the replay write (S5)
+await check("iam deny proof without nonce in signed headers", post("/graphql", { query: BOARDS }, { "x-ab-caller-proof": proof({ signed: "host;x-ab-audience" }), "x-ab-audience": host, "x-ab-nonce": nonce(), "x-ab-pod-id": "pod-1" }), 403);
+await check("iam deny missing nonce header", post("/graphql", { query: BOARDS }, { "x-ab-caller-proof": proof(), "x-ab-audience": host, "x-ab-pod-id": "pod-1" }), 403);
 const before = proofWrites;
-await check("iam deny proof STS rejects", post("/graphql", { query: BOARDS }, { "x-edge-caller-proof": proof({ sig: "0".repeat(64) }), "x-edge-audience": host, "x-edge-nonce": nonce(), "x-edge-pod-id": "pod-1" }), 403);
+await check("iam deny proof STS rejects", post("/graphql", { query: BOARDS }, { "x-ab-caller-proof": proof({ sig: "0".repeat(64) }), "x-ab-audience": host, "x-ab-nonce": nonce(), "x-ab-pod-id": "pod-1" }), 403);
 if (proofWrites !== before) { failed++; console.log("FAIL S5: replay write happened for a proof STS rejected"); } else console.log("PASS S5: no replay write for a rejected proof");
 // S4 glob, S8 key characters
 await check("s3 deny bucket not anchored by glob", sign(GOOD, "xpod-abc"), 403);
@@ -164,8 +165,8 @@ await check("s3 deny $ in key", sign("PremiumBoardKB/${aws:username}/a"), 403);
 const NEWPK = "link#iam-role#arn:aws:iam::111122223333:role/new-role";
 const mkCode = () => { const A = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"; return Array.from(randomBytes(32), (b) => A[b % 32]).join(""); };
 const addPending = (code, o = {}) => rawItems.set(`pending#${sha(code)}`, { pk: { S: `pending#${sha(code)}` }, callerPk: { S: o.callerPk ?? NEWPK }, profileId: { S: "prof7" }, ownerSub: { S: o.owner ?? "owner1" }, refreshTokenCiphertext: { S: "Y3Q=" }, createdAt: { S: "2026-12-05T00:00:00Z" }, expiresAt: { N: String(Math.floor(Date.now() / 1000) + (o.ttl ?? 900)) } });
-const confirm = (code, ak = "AKIDNEWROLE") => post("/links/confirm", { code }, { "x-edge-caller-proof": proof({ ak }), "x-edge-audience": host, "x-edge-nonce": nonce() });
-await check("unlinked caller denied on /graphql", post("/graphql", { query: BOARDS }, { "x-edge-caller-proof": proof({ ak: "AKIDNEWROLE" }), "x-edge-audience": host, "x-edge-nonce": nonce(), "x-edge-pod-id": "pod-1" }), 403);
+const confirm = (code, ak = "AKIDNEWROLE") => post("/links/confirm", { code }, { "x-ab-caller-proof": proof({ ak }), "x-ab-audience": host, "x-ab-nonce": nonce() });
+await check("unlinked caller denied on /graphql", post("/graphql", { query: BOARDS }, { "x-ab-caller-proof": proof({ ak: "AKIDNEWROLE" }), "x-ab-audience": host, "x-ab-nonce": nonce(), "x-ab-pod-id": "pod-1" }), 403);
 const c1 = mkCode(); addPending(c1);
 const ok = await check("confirm allow", confirm(c1), 200);
 const okBody = await ok.json();
@@ -182,7 +183,7 @@ if (!same) { failed++; console.log("FAIL confirm 403 bodies differ"); } else con
 const c4 = mkCode(); addPending(c4, { callerPk: `link#iam-role#${ROLE}`, owner: "someone-else" });
 const cf = await check("confirm conflict", confirm(c4, "AKIDEXAMPLE"), 409);
 if ((await cf.json()).error !== "caller_already_linked") { failed++; console.log("FAIL conflict body"); }
-await check("confirm deny cognito caller", post("/links/confirm", { code: mkCode() }, { authorization: `Bearer ${MAIN}`, "x-edge-auth": `Bearer ${MAIN}` }), 403);
+await check("confirm deny cognito caller", post("/links/confirm", { code: mkCode() }, { authorization: `Bearer ${MAIN}`, "x-ab-auth": `Bearer ${MAIN}` }), 403);
 await check("confirm deny anonymous", post("/links/confirm", { code: mkCode() }, {}), 403);
 await check("unknown route", fetch(base + "/admin", { method: "POST" }), 404);
 await check("unknown method", fetch(base + "/graphql", { method: "GET" }), 404);

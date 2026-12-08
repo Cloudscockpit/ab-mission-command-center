@@ -2,13 +2,13 @@
 
 Modes are chosen with ACTIONBOARD_EDGE_AUTH (see `auth._resolve_edge_backend`). In both modes the plugin
 sends no ActionBoard tokens and skips its own Pod token exchange; the backend identifies the caller and
-does the exchange. The Pod is named in `X-Edge-Pod-Id`.
+does the exchange. The Pod is named in `X-AB-Pod-Id`.
 
 `iam` mode: the base URL (ACTIONBOARD_EDGE_BACKEND) is the Web Function endpoint domain, which requires
 SigV4 for service `lambda` with `X-Amz-Content-SHA256`. Each request also carries
-  - `X-Edge-Caller-Proof`: a presigned `sts:GetCallerIdentity` URL for the caller's regional STS host,
-    valid for 60 seconds, with `x-edge-audience` among the signed headers;
-  - `X-Edge-Audience`: the endpoint host the request is sent to.
+  - `X-AB-Caller-Proof`: a presigned `sts:GetCallerIdentity` URL for the caller's regional STS host,
+    valid for 60 seconds, with `x-ab-audience` among the signed headers;
+  - `X-AB-Audience`: the endpoint host the request is sent to.
 Credentials come from `resolve_aws_credentials` (environment, the credentials file, or a shared
 credentials file the user points at). When the optional extra `actionboard-mcp[aws]` (botocore) is
 installed, botocore's default chain is used as a fallback. The signer is the standard library only.
@@ -108,8 +108,8 @@ def load_aws_credentials(settings):
 def build_caller_proof(creds, audience, region, now=None, nonce=None):
     """A presigned sts:GetCallerIdentity URL for the regional STS host, valid for 60 seconds.
 
-    `x-edge-audience` is a signed header and equals `audience` (the backend endpoint host);
-    `x-edge-nonce` is signed too, so two proofs made in the same second still differ.
+    `x-ab-audience` is a signed header and equals `audience` (the backend endpoint host);
+    `x-ab-nonce` is signed too, so two proofs made in the same second still differ.
     """
     nonce = nonce or secrets.token_hex(16)
     now = now or _now()
@@ -124,7 +124,7 @@ def build_caller_proof(creds, audience, region, now=None, nonce=None):
         "X-Amz-Credential": "%s/%s" % (creds["access_key"], scope),
         "X-Amz-Date": amz_date,
         "X-Amz-Expires": str(PROOF_EXPIRES_SECONDS),
-        "X-Amz-SignedHeaders": "host;x-edge-audience;x-edge-nonce",
+        "X-Amz-SignedHeaders": "host;x-ab-audience;x-ab-nonce",
     }
     if creds.get("session_token"):
         query["X-Amz-Security-Token"] = creds["session_token"]
@@ -133,8 +133,8 @@ def build_caller_proof(creds, audience, region, now=None, nonce=None):
         "GET",
         "/",
         canonical_query,
-        "host:%s\nx-edge-audience:%s\nx-edge-nonce:%s\n" % (host, audience, nonce),
-        "host;x-edge-audience;x-edge-nonce",
+        "host:%s\nx-ab-audience:%s\nx-ab-nonce:%s\n" % (host, audience, nonce),
+        "host;x-ab-audience;x-ab-nonce",
         hashlib.sha256(b"").hexdigest(),
     ])
     string_to_sign = "\n".join([
@@ -148,7 +148,7 @@ def build_caller_proof(creds, audience, region, now=None, nonce=None):
 def sigv4_headers(method, url, body, headers, creds, region, service="lambda", now=None):
     """SigV4 `Authorization` and `x-amz-*` headers for a request with a body (standard library only).
 
-    Signs host, content-type, every x-edge-* header and the x-amz-* headers. Returns only the added headers.
+    Signs host, content-type, every x-ab-* header and the x-amz-* headers. Returns only the added headers.
     """
     now = now or _now()
     parts = urllib.parse.urlsplit(url)
@@ -160,7 +160,7 @@ def sigv4_headers(method, url, body, headers, creds, region, service="lambda", n
         to_sign["x-amz-security-token"] = creds["session_token"]
     for name, value in headers.items():
         lower = name.lower()
-        if lower == "content-type" or lower.startswith("x-edge-"):
+        if lower == "content-type" or lower.startswith("x-ab-"):
             to_sign[lower] = " ".join(str(value).split())
     names = sorted(to_sign)
     canonical_query = "&".join(
@@ -193,7 +193,7 @@ def edge_identity_headers(settings, url, body, headers):
     extra = {}
     pod_id = settings.get("edge_pod_id") or (settings.get("cfg") or {}).get("pod_id")
     if pod_id:
-        extra["X-Edge-Pod-Id"] = str(pod_id)
+        extra["X-AB-Pod-Id"] = str(pod_id)
     if mode == "agentcore-jwt":
         jwt = (os.environ.get(EDGE_JWT_ENV) or "").strip()
         if not jwt:
@@ -208,10 +208,10 @@ def edge_identity_headers(settings, url, body, headers):
     if not sts_region:
         fail("iam mode needs an AWS region. Set AWS_REGION.")
     signing_region = resolve_region(audience) or sts_region
-    extra["X-Edge-Audience"] = audience
+    extra["X-AB-Audience"] = audience
     nonce = secrets.token_hex(16)
-    extra["X-Edge-Caller-Proof"] = build_caller_proof(creds, audience, sts_region, nonce=nonce)
-    extra["X-Edge-Nonce"] = nonce
+    extra["X-AB-Caller-Proof"] = build_caller_proof(creds, audience, sts_region, nonce=nonce)
+    extra["X-AB-Nonce"] = nonce
     merged = dict(headers)
     merged.update(extra)
     extra.update(sigv4_headers("POST", url, body, merged, creds, signing_region))

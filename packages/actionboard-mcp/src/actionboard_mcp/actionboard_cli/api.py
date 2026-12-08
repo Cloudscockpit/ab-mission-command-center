@@ -5,8 +5,14 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+def _edge_token_header(settings):
+    """The header that carries the main-pool token: X-Edge-Auth for the edge Worker, X-AB-Auth for the
+    AWS backend, whose CloudFront distribution reserves every X-Edge-* name."""
+    return "X-AB-Auth" if (settings or {}).get("edge_backend") else "X-Edge-Auth"
+
+
 def _edge_auth_token(bearer_token, opener=None):
-    """The edge proxy only accepts main-pool tokens in X-Edge-Auth; pod tokens ride in Authorization."""
+    """The edge only accepts main-pool tokens in its token header; pod tokens ride in Authorization."""
     from .common import _EDGE_CONTEXT
     from .auth import ensure_main_token
     settings = _EDGE_CONTEXT.get("settings")
@@ -41,7 +47,7 @@ def edge_http(settings, path, payload, opener=None, timeout=60):
             "Content-Type": "application/json",
             "Accept": "application/json",
             "User-Agent": "ActionBoard-CLI/1.2",
-            "X-Edge-Auth": "Bearer %s" % main_token,
+            _edge_token_header(settings): "Bearer %s" % main_token,
             "Authorization": "Bearer %s" % main_token,
         }
     req = urllib.request.Request(
@@ -162,7 +168,7 @@ def graphql_request(endpoint, api_key, query, variables=None, bearer_token=None,
     if bearer_token and not identity_mode:
         headers["Authorization"] = "Bearer %s" % bearer_token
         if not api_key:
-            headers["X-Edge-Auth"] = "Bearer %s" % _edge_auth_token(bearer_token, opener=opener)
+            headers[_edge_token_header(ctx)] = "Bearer %s" % _edge_auth_token(bearer_token, opener=opener)
 
     payload = {"query": query, "variables": variables or {}}
     body = json.dumps(payload).encode("utf-8")

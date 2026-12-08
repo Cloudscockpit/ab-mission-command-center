@@ -108,10 +108,10 @@ Negative checks (each must fail, and the body must name the expected reason):
 |---|---|
 | Call the backend endpoint domain with no SigV4 signature | Rejected by Lambda before the function runs. |
 | Call `https://<CloudFrontDomain>/graphql` with no tokens and a non-sign-in operation | 403 `unauthenticated`. |
-| Send both `X-Edge-Caller-Proof` and `X-Edge-Auth` | 403 `ambiguous_caller`. |
-| Send a proof with `X-Edge-Audience` for a different host | 403 `bad_audience`. |
+| Send both `X-AB-Caller-Proof` and `X-AB-Auth` | 403 `ambiguous_caller`. |
+| Send a proof with `X-AB-Audience` for a different host | 403 `bad_audience`. |
 | Reuse the same proof a second time | 403 `proof_replayed`. |
-| Send a proof whose signed headers lack `x-edge-nonce`, or an `X-Edge-Nonce` that is not 32 hex characters | 403 `bad_proof`. |
+| Send a proof whose signed headers lack `x-ab-nonce`, or an `X-AB-Nonce` that is not 32 hex characters | 403 `bad_proof`. |
 | Run `edge confirm-link` with a wrong code, an expired code or a code made for another caller | 403 `confirm_failed`, the same body each time. |
 | Confirm a link for a caller that another account already holds | 409 `caller_already_linked`. |
 | Start a link for an app client ID that is not in `m2mClientIds` | 400 on `/auth/links/add`. |

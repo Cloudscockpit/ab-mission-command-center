@@ -713,7 +713,7 @@ def ensure_pod_id_token(settings, main_token, pod_id, pod_hostname=None, opener=
     from .common import edge_identity_mode
     from .common import EDGE_IDENTITY_PLACEHOLDER
     if edge_identity_mode(settings):
-        # The backend does the Pod token exchange; the plugin only names the Pod (X-Edge-Pod-Id).
+        # The backend does the Pod token exchange; the plugin only names the Pod (X-AB-Pod-Id).
         settings["edge_pod_id"] = pod_id
         return EDGE_IDENTITY_PLACEHOLDER
     cached_tok = get_cached_pod_id_token(settings, pod_id)

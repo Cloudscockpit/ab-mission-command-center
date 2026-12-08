@@ -1,4 +1,5 @@
-// Operation classification for route-contract section 2.2 / 2.3.
+// Operation classification for route-contract section 2.2 / 2.3. The headers below are the ones sent
+// upstream to AppSync; callers send the main token to this backend in X-AB-Auth.
 //   main      : main-pool token in Authorization and X-Edge-Auth
 //   pod       : Pod ID token in Authorization, main-pool token in X-Edge-Auth
 //   anonymous : the three sign-in operations, sent with no token
