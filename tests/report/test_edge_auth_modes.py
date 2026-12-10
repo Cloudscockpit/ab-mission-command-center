@@ -280,7 +280,9 @@ class CognitoModeTests(EdgeModeTestCase):
         with open(self.cred_file, encoding="utf-8") as fh:
             saved = json.load(fh)
         self.assertEqual(saved["profile_id"], "profile-test-1")
-        self.assertEqual(oct(os.stat(self.cred_file).st_mode & 0o777), "0o600")
+        if os.name != "nt":
+            # Windows has no POSIX modes (stat always reports 0o666); the user profile ACL protects the file there.
+            self.assertEqual(oct(os.stat(self.cred_file).st_mode & 0o777), "0o600")
         for secret in (ACCESS_TOKEN, "fake-refresh-not-real"):
             self.assertNotIn(secret, output, "no token in CLI output")
 
@@ -804,7 +806,9 @@ class ConfigureRoundTripTests(EdgeModeTestCase):
         self.assertEqual(code, 0)
         data = self.saved()
         self.assertEqual((data["edge_backend"], data["edge_auth"]), (BACKEND, "iam"))
-        self.assertEqual(oct(os.stat(self.cred_file).st_mode & 0o777), "0o600")
+        if os.name != "nt":
+            # Windows has no POSIX modes (stat always reports 0o666); the user profile ACL protects the file there.
+            self.assertEqual(oct(os.stat(self.cred_file).st_mode & 0o777), "0o600")
 
     def test_round_trip_trust_then_project_config_then_clear(self):
         self.configure("--edge-backend", BACKEND)
