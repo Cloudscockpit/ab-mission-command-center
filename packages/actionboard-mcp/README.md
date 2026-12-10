@@ -138,6 +138,12 @@ Exit codes: `0` ok, `1` error, `3` not logged in. Errors go to stderr.
 
 The server and both CLIs read the same environment: `ACTIONBOARD_CREDENTIALS_FILE`, `ACTIONBOARD_EDGE_PROXY_URL`, `ACTIONBOARD_LOGIN_URL`, `ACTIONBOARD_KEYCHAIN=off` (file storage only), and so on. Tokens live in the OS keychain when one is available. Otherwise they go in `~/.actionboard/credentials.json` (mode 0600).
 
+## AWS auth backend (opt-in)
+
+By default the plugin uses the current edge and nothing changes. An AWS-hosted backend (Lambda Web Functions behind CloudFront) is available as an opt-in. Set `ACTIONBOARD_EDGE_BACKEND` to its URL and `ACTIONBOARD_EDGE_AUTH` to `cognito` (people, the default), `iam` (IAM roles and AgentCore execution roles) or `agentcore-jwt` (an AgentCore agent with a Cognito JWT in `ACTIONBOARD_EDGE_JWT`). `actionboard-cli configure --edge-backend <url>` saves the backend so that `.actionboard/config.json` may select it. `ACTIONBOARD_EDGE_BACKEND` together with `ACTIONBOARD_EDGE_PROXY_URL` is an error. The `iam` mode can read credentials through the standard AWS chain when you install the optional extra `actionboard-mcp[aws]`. Unset both variables to return to the current edge.
+
+Architecture, caller setup (including how to link and revoke a role), the deploy runbook, the cutover plan and the threat model are in [`docs/edge-auth/`](../../docs/edge-auth/).
+
 ## Development
 
 ```sh

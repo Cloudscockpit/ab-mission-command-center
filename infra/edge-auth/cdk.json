@@ -1,0 +1,23 @@
+{
+  "app": "npx tsx bin/edge-auth.ts",
+  "watch": { "include": ["bin/**", "lib/**", "handlers/**"], "exclude": ["node_modules", "cdk.out", ".build"] },
+  "context": {
+    "edgeAuth:stackName": "ActionBoardEdgeAuth",
+    "edgeAuth:namePrefix": "ab-edge-auth",
+    "edgeAuth:environment": "dev",
+    "edgeAuth:account": "000000000000",
+    "edgeAuth:region": "us-east-1",
+    "edgeAuth:destroyOnDelete": false,
+    "edgeAuth:logRetentionDays": 30,
+    "edgeAuth:linkTtlDays": 30,
+    "edgeAuth:publicBaseUrl": "https://edge-auth.example.invalid",
+    "edgeAuth:cognitoDomain": "auth.example.invalid",
+    "edgeAuth:cognitoClientId": "placeholderclientid",
+    "edgeAuth:cognitoUserPoolId": "us-east-1_PLACEHOLDER",
+    "edgeAuth:m2mClientIds": "placeholdermachineclient",
+    "edgeAuth:appsyncUrl": "https://appsync.example.invalid/graphql",
+    "edgeAuth:podBucketPattern": "example-pod-bucket-*",
+    "edgeAuth:s3KeyPrefixes": "PremiumBoardKB/",
+    "edgeAuth:stsRegions": "us-east-1"
+  }
+}

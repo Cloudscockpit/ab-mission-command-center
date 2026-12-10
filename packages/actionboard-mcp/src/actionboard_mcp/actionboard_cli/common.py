@@ -46,6 +46,33 @@ SIGNUP_REGIONS = {
 SIGNUP_REGION_CHOICES = tuple(SIGNUP_REGIONS)
 
 
+# The AWS edge auth backend of each ActionBoard site, keyed by the same codes as SIGNUP_REGIONS. One stack is
+# deployed per site in that site's AWS Region (infra/edge-auth, deploy/<site>.local.json). `url` stays empty until
+# the site's backend is deployed. `configure --edge-region <code>` or ACTIONBOARD_EDGE_REGION picks a site in place
+# of a backend URL.
+EDGE_BACKENDS = {
+    "bd": {"label": "Bangladesh", "aws_region": "ap-southeast-1", "url": ""},
+    "us": {"label": "United States", "aws_region": "us-east-1", "url": ""},
+}
+
+
+EDGE_REGION_CHOICES = tuple(EDGE_BACKENDS)
+
+
+def edge_backend_for_region(code):
+    """Return the https backend URL of the site `code`; raises ValueError naming the choices when there is none."""
+    key = (code or "").strip().lower()
+    entry = EDGE_BACKENDS.get(key)
+    if entry is None:
+        raise ValueError("unknown edge region %r; choose one of: %s" % (code, ", ".join(EDGE_REGION_CHOICES)))
+    url = normalize_https_base(entry.get("url") or "")
+    if not url:
+        deployed = [c for c, e in EDGE_BACKENDS.items() if normalize_https_base(e.get("url") or "")]
+        raise ValueError("no AWS edge backend is deployed for %s (%s) yet%s" % (
+            entry["label"], key, "; deployed: " + ", ".join(deployed) if deployed else ""))
+    return url
+
+
 # The callback Lambda only redirects to allow-listed origins; these two localhost ports are on it.
 BROWSER_LOGIN_PORTS = (3000, 3001)
 
@@ -197,5 +224,46 @@ def save_config_json(path, data):
 
 
 _EDGE_CONTEXT = {}
+
+
+# Edge backend modes (ACTIONBOARD_EDGE_AUTH). `cognito` is the default once a backend is set.
+EDGE_AUTH_MODES = ("cognito", "iam", "agentcore-jwt")
+
+
+# Modes in which the plugin sends no ActionBoard tokens and skips its own Pod token exchange.
+EDGE_IDENTITY_MODES = ("iam", "agentcore-jwt")
+
+
+# Returned in place of a token in those modes. It is not a credential and is never sent anywhere.
+EDGE_IDENTITY_PLACEHOLDER = "edge-caller-identity"
+
+
+def normalize_https_base(url):
+    """Return `url` as an https base URL without a trailing slash, or None when it is not acceptable.
+
+    Only https is accepted, with a host, no user info, no query and no fragment.
+    """
+    import urllib.parse
+    text = (url or "").strip()
+    if not text:
+        return None
+    try:
+        parts = urllib.parse.urlsplit(text)
+        host = parts.hostname
+        parts.port  # raises ValueError on a bad port
+    except ValueError:
+        return None
+    if parts.scheme != "https" or not host or parts.username or parts.password or parts.query or parts.fragment:
+        return None
+    return urllib.parse.urlunsplit(("https", parts.netloc, parts.path.rstrip("/"), "", ""))
+
+
+def edge_mode(settings):
+    """The auth mode in force (`cognito`, `iam`, `agentcore-jwt`), or "" for the unchanged edge."""
+    return (settings or {}).get("edge_auth") or ""
+
+
+def edge_identity_mode(settings):
+    return edge_mode(settings) in EDGE_IDENTITY_MODES
 
 

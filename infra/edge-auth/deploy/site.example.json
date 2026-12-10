@@ -1,0 +1,16 @@
+{
+  "$comment": "Copy to deploy/<site>.local.json (gitignored) and deploy with: npx cdk deploy -c edgeAuth:siteFile=deploy/<site>.local.json. One file per ActionBoard site; see docs/edge-auth/runbook.md.",
+  "account": "111122223333",
+  "region": "ap-southeast-1",
+  "environment": "dev",
+  "destroyOnDelete": true,
+  "publicBaseUrl": "https://dxxxxxxxxxxxxx.cloudfront.net",
+  "cognitoDomain": "example.auth.ap-southeast-1.amazoncognito.com",
+  "cognitoClientId": "exampleappclientid",
+  "cognitoUserPoolId": "ap-southeast-1_EXAMPLE",
+  "m2mClientIds": "",
+  "appsyncUrl": "https://example.appsync-api.ap-southeast-1.amazonaws.com/graphql",
+  "podBucketPattern": "example-pod-bucket-*",
+  "s3KeyPrefixes": "PremiumBoardKB/",
+  "stsRegions": "ap-southeast-1"
+}

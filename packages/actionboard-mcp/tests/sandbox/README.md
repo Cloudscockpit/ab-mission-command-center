@@ -18,7 +18,7 @@ workspace. It is a manual test: it needs an OpenShell gateway, and the live part
 | CLIs | C1–C6 | `ab` is ActionBoard's CLI (on macOS a bare `ab` is Apache Bench); `ab status` prints one JSON object and no token; `ab pods` exits 3 when logged out; `actionboard-cli --help` runs; no credentials file without a login. |
 | Sandbox | S1–S12 | writes allowed in the project and `/tmp`, denied in `/usr/local`, `/etc`, `/opt`; python denied to `example.com` and to PyPI; python allowed to `POST /graphql` on the edge proxy and denied `GET /`; S11 and S12 are below. |
 | Sandbox, run from the host | S10 | `curl` started directly (no python ancestor) is denied the edge proxy. It cannot run inside the harness, because everything the harness starts has python as an ancestor. |
-| Live | L1–L10 | after `ab login` in the sandbox: logged in with a file token store, the file is mode 0600, no token in any reply or in `config.json`; Pods, Boards (Pod token exchange) and assigned missions come back through the edge; `ab_select_board` saves the verified ids inside `/workspace`. Read-only tools only. |
+| Live | L1–L11 | after `ab login` in the sandbox: logged in with a file token store, the file is mode 0600, no token in any reply or in `config.json`; the credentials file holds a non-empty profile ID after sign-in (L11, the value is never printed); Pods, Boards (Pod token exchange) and assigned missions come back through the edge; `ab_select_board` saves the verified ids inside `/workspace`. Read-only tools only. |
 
 **S11 fails on purpose.** `include_workdir` makes `/sandbox` writable, and the interpreter the egress rules bind
 to lives under `/sandbox/.uv`. **S12 pins a semantic:** a binary binding also covers every process the binary
@@ -103,4 +103,4 @@ openshell sandbox delete $N
 ## Last result
 
 2026-12-05, OpenShell 0.0.110, base image Python 3.14.3 on linux-aarch64, server built from the `v1.4.2`
-release (`b73c9ab`): offline 29 of 30 (S11 only) plus S10 from the host; live 10 of 10.
+release (`b73c9ab`): offline 29 of 30 (S11 only) plus S10 from the host; live 10 of 10. L11 (profile ID present) was added afterwards, so the live group now has 11 checks and its expected result is 11 of 11.

@@ -450,6 +450,28 @@ def cmd_configure(args):
             creds["edge_proxy_url"] = args.edge_proxy_url.strip()
         else:
             creds.pop("edge_proxy_url", None)
+    if getattr(args, "edge_region", None):
+        if getattr(args, "edge_backend", None) is not None:
+            fail("pass --edge-region or --edge-backend, not both")
+        from .common import edge_backend_for_region
+        try:
+            args.edge_backend = edge_backend_for_region(args.edge_region)
+        except ValueError as exc:
+            fail("--edge-region: %s" % exc)
+    if getattr(args, "edge_backend", None) is not None:
+        if args.edge_backend.strip():
+            from .common import normalize_https_base
+            backend = normalize_https_base(args.edge_backend)
+            if not backend:
+                fail("--edge-backend must be an https:// URL with a host (no user info, query or fragment)")
+            creds["edge_backend"] = backend
+        else:
+            creds.pop("edge_backend", None)
+            creds.pop("edge_auth", None)
+    if getattr(args, "edge_auth", None):
+        if not creds.get("edge_backend"):
+            fail("--edge-auth needs --edge-backend (or one already saved)")
+        creds["edge_auth"] = args.edge_auth
     if args.endpoint:
         creds["appsync_endpoint"] = args.endpoint.strip()
     if args.api_key:
@@ -477,6 +499,34 @@ def cmd_configure(args):
     saved_path = save_credentials(cred_file, creds)
     info("Saved ActionBoard CLI configuration to %s (mode 0600)." % saved_path)
     return 0
+
+
+def cmd_edge_confirm_link(args, opener=None):
+    """Confirm a pending link with the one-time code shown on the sign-in page (iam, agentcore-jwt)."""
+    from .common import edge_identity_mode
+    from .common import fail
+    from .common import info
+    from .auth import resolve_settings
+    from .api import edge_post_status
+    settings = resolve_settings(args.credentials_file, args.config, args)
+    if not edge_identity_mode(settings):
+        fail("edge confirm-link works only in iam or agentcore-jwt mode. Set ACTIONBOARD_EDGE_BACKEND and "
+             "ACTIONBOARD_EDGE_AUTH to iam or agentcore-jwt first.")
+    code = (args.code or "").strip()
+    if not code:
+        code = sys.stdin.readline().strip()
+    if not code:
+        fail("no confirmation code given. Pass --code or send it on standard input.")
+    try:
+        status, body = edge_post_status(settings, "/links/confirm", {"code": code}, opener=opener)
+    except RuntimeError as exc:
+        fail(str(exc))
+    if status == 200:
+        info("linked")
+        return 0
+    if status in (403, 409):
+        fail("link not confirmed: %s" % (body.get("error") or "confirm_failed"), code=1)
+    fail("link not confirmed: backend returned HTTP %s" % status, code=1)
 
 
 def _browser_login(settings, provider, open_browser, timeout, opener=None):
@@ -947,6 +997,10 @@ def _resolve_pod_token_and_profile(settings, main_token=None, pod_arg=None, inte
         or decode_jwt_payload(pod_id_token).get("custom:profileId")
         or ""
     )
+    from .common import edge_identity_mode
+    if not profile_id and edge_identity_mode(settings):
+        from .auth import identity_profile_id
+        profile_id = identity_profile_id(settings, opener=opener)
     return selected_pod, pod_id_token, profile_id
 
 
@@ -2034,6 +2088,9 @@ def build_parser():
     sp_cfg = sub.add_parser("configure", parents=[common_sub], help="save AppSync and S3 settings to ~/.actionboard/credentials.json")
     sp_cfg.add_argument("--from-env-file", help="import settings from an env/markdown file")
     sp_cfg.add_argument("--edge-proxy-url", help="route all calls through this edge proxy (no API key needed); pass \"\" to go back to direct mode")
+    sp_cfg.add_argument("--edge-backend", help="trust this AWS edge backend (https URL) so .actionboard/config.json edge_backend and edge_auth can select it; pass \"\" to clear")
+    sp_cfg.add_argument("--edge-region", choices=("bd", "us"), help="trust the AWS edge backend of this ActionBoard site (bd: Bangladesh, ap-southeast-1; us: United States, us-east-1) in place of --edge-backend")
+    sp_cfg.add_argument("--edge-auth", choices=("cognito", "iam", "agentcore-jwt"), help="auth mode saved with --edge-backend or --edge-region (default cognito)")
     sp_cfg.add_argument("--login-url", help="branded CLI sign-in page, e.g. https://cli.actionboard.com.bd; pass \"\" to use the Cognito page")
     sp_cfg.add_argument("--cognito-domain", help="Cognito domain URL")
     sp_cfg.add_argument("--cognito-client-id", help="Cognito client ID")
@@ -2056,6 +2113,10 @@ def build_parser():
 
     sub.add_parser("logout", parents=[common_sub], help="remove stored tokens from the keychain and credentials file")
 
+    sp_edge = sub.add_parser("edge", parents=[common_sub], help="AWS edge backend commands (iam and agentcore-jwt modes)")
+    edge_sub = sp_edge.add_subparsers(dest="edge_command", required=True)
+    sp_confirm = edge_sub.add_parser("confirm-link", help="confirm a pending link with the one-time code from the sign-in page")
+    sp_confirm.add_argument("--code", help="the confirmation code; read from standard input when omitted")
     sp_status = sub.add_parser("status", parents=[common_sub], help="show current auth, S3, and Pod/Board selection status")
     sp_status.add_argument("--json", action="store_true", help="output JSON")
 
@@ -2154,6 +2215,7 @@ def main(argv=None, opener=None):
     args = parser.parse_args(argv)
     dispatch = {
         "configure": lambda: cmd_configure(args),
+        "edge": lambda: cmd_edge_confirm_link(args, opener=opener),
         "login": lambda: cmd_login(args, opener=opener),
         "signup": lambda: cmd_signup(args, opener=opener),
         "logout": lambda: cmd_logout(args),
