@@ -149,4 +149,6 @@ npx @modelcontextprotocol/inspector uv run actionboard-mcp   # poke the server i
 
 The repository's `tests/report` suite (run with `python -m unittest discover -s tests/report` from the repo root) covers `actionboard_cli` on Python 3.9 and up. Add GraphQL documents to `actionboard_cli/operations.py` so the schema-contract check (`tests/contract`) validates them.
 
+[`tests/sandbox/`](tests/sandbox/README.md) is a manual acceptance test that runs the server and both CLIs inside an OpenShell sandbox, checks that the workspace stays locked down, and optionally signs in there for read-only live calls.
+
 Transport is isolated in `server.py:main()`. A Streamable HTTP entry point can serve the same `mcp` object later.
