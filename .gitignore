@@ -16,3 +16,10 @@ packages/installer-py/build/
 *.egg-info/
 .venv/
 packages/actionboard-mcp/uv.lock
+
+# Partner Central runs hold co-sell-confidential data: never commit results or real items files
+integrations/partner-central/results/
+integrations/partner-central/runs/
+integrations/partner-central/runner/items*.json
+!integrations/partner-central/runner/items.example.json
+.pytest_cache/

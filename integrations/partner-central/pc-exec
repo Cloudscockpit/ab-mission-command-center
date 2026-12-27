@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# pc-exec: run one command inside the OpenShell sandbox named by PC_SANDBOX
+# (default pc-actionlist), with short-lived AWS credentials loaded into that
+# single process only.
+#
+# Usage: pc-exec <command> [args...]
+#   Used as the runner's --exec-prefix. Argv passes through unchanged, so a
+#   multi-line prompt is one argument.
+#
+# Credentials flow: operator's AWS profile -> pipe -> sandbox exec stdin ->
+# sh loop exports only the four AWS_* variables -> exec "$@". No value is
+# printed, logged, written to a file, or placed on a command line.
+set -euo pipefail
+
+PROFILE="${PC_AWS_PROFILE:-partnercentral-readonly}"
+SANDBOX="${PC_SANDBOX:-pc-actionlist}"
+
+if [ "$#" -eq 0 ]; then
+  echo "usage: pc-exec <command> [args...]" >&2
+  exit 2
+fi
+
+if ! aws configure list-profiles 2>/dev/null | grep -qx "$PROFILE"; then
+  echo "pc-exec: AWS profile '$PROFILE' is not configured on this machine." >&2
+  echo "pc-exec: the operator must create it before pc-exec can run (nothing was sent to the sandbox)." >&2
+  exit 1
+fi
+
+aws configure export-credentials --profile "$PROFILE" --format env-no-export \
+  | openshell sandbox exec -n "$SANDBOX" -- sh -c '
+      while IFS= read -r line; do
+        case "$line" in
+          AWS_ACCESS_KEY_ID=*|AWS_SECRET_ACCESS_KEY=*|AWS_SESSION_TOKEN=*|AWS_CREDENTIAL_EXPIRATION=*) export "$line" ;;
+        esac
+      done
+      export AWS_REGION=us-east-1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+      exec "$@"' sh "$@"
