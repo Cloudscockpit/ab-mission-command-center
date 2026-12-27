@@ -68,7 +68,7 @@ claude plugin update actionboard-v5-agentformation@actionboard-v5-agentformation
 claude plugin details actionboard-v5-agentformation@actionboard-v5-agentformation
 ```
 
-Check that the installed copy is version `1.4.3` (for example, its `plugin.json` in the plugin
+Check that the installed copy is version `1.5.0` (for example, its `plugin.json` in the plugin
 cache). In Cowork, open the plugin's page to check the version, and remove and reinstall the plugin
 if it is still on an older version.
 
@@ -86,11 +86,22 @@ dispatch anyone. It does recon itself, shows the Brief, Assignments, Skills Gap 
 and stops. After you reply `go`, the main session dispatches Red, Blue and Yellow. You can also
 start with the `start-mission` skill, which makes the main session play Black Agent.
 
-## What's new in 1.4.3
+## What's new in 1.5.0
 
-- **Claude Cowork support.** Single-agent fallback, `start-mission` as a skill, hooks that never
-  block when `sh` is missing, and
-  a [Cowork section](#using-in-claude-cowork).
+- **AWS Partner Central from an ActionList.** A new optional integration runs each item of an
+  ActionBoard ActionList as a read-only question to the AWS Partner Central agents MCP server, from
+  a local OpenShell sandbox. Answers stay on your machine, statuses go back to the Board, and the
+  runner never approves a write. See
+  [AWS Partner Central from an ActionList](#aws-partner-central-from-an-actionlist).
+- **Claude Cowork support.** Install from the GitHub marketplace in Cowork. When the Black Agent
+  cannot dispatch, it plans on its own and hands dispatch back to the main session after your `go`.
+  `start-mission` is also a skill, and hooks never block when `sh` is missing. See
+  [Using in Claude Cowork](#using-in-claude-cowork).
+- **A sandbox acceptance test for the MCP server.** A manual harness shows the `actionboard` MCP
+  server and both CLIs working inside a locked-down OpenShell sandbox
+  ([`packages/actionboard-mcp/tests/sandbox`](packages/actionboard-mcp/tests/sandbox)).
+
+1.4.3, prepared for Cowork, was folded into this release and never tagged.
 
 ## What's new in 1.4.2
 
@@ -760,6 +771,35 @@ direct AppSync/AWS mode, password login, or deleting a mission, the full CLI is
 - **Re-submitting is safe:** unchanged files are skipped and only the plugin's own earlier copies
   are replaced.
 
+## AWS Partner Central from an ActionList
+
+For AWS partners: a solution team writes its Partner Central questions as an ActionList on the
+Board, one question per item. Examples are "List my open opportunities with stage, close date and
+next step" and "Which AWS referrals are waiting for our response?". The alliance lead runs the list
+from a laptop:
+
+1. The agent pulls the list with `actionboard-cli action list` into an items file.
+2. `pc-run` sends each item to the
+   [AWS Partner Central agents MCP server](https://docs.aws.amazon.com/partner-central/latest/developer-guide/mcp-getting-started.html)
+   from a local OpenShell sandbox, through the SigV4 proxy `mcp-proxy-for-aws`.
+3. Each answer is saved as a local Markdown file, and the agent writes the item's status back to
+   the Board.
+
+What keeps it safe:
+
+- Only the two Partner Central tools (`getSession`, `sendMessage`) are allowed.
+- When Partner Central proposes a write, it asks for approval. The runner never gives it, and marks
+  the item `approval_rejected` instead.
+- The bundled IAM policy denies every write as well.
+- The sandbox can reach only the Partner Central endpoint, the Anthropic API and the package
+  registries.
+- AWS credentials exist only inside the one process that needs them.
+- Result files and the run summary record each item's time, cost and status.
+
+The operator starts every run, so nothing syncs on its own. Setup, commands and the audit trail are
+in [`integrations/partner-central/README.md`](integrations/partner-central/README.md). The
+integration is optional, and nothing else in the plugin needs it.
+
 ## Known gaps
 
 | CLI | Gap | Effect |
@@ -785,6 +825,7 @@ src/          neutral source — edit here
 adapters/     one adapter per CLI (+ shared hook adapter)
 scripts/      build.py (src → dist), install.py
 packages/     actionboard-mcp (MCP server + ab CLI, the only ActionBoard client code), installers
+integrations/ optional add-ons outside the plugin build (partner-central: ActionList → Partner Central MCP runner)
 dist/         generated, committed, checked in CI — do not edit
 tests/        guard, build/lint, installer, maturity, report dashboard, OpenCode plugin, live smoke results
 ```
@@ -800,6 +841,7 @@ python -m unittest discover -s tests/report
 node --test tests/opencode/plugin.test.mjs      # Node 23.6+
 pip install graphql-core==3.2.6 && python -m unittest discover -s tests/contract
 (cd packages/actionboard-mcp && uv run --extra dev pytest)   # MCP server, `ab` CLI and their backend
+(cd integrations/partner-central/runner && uv run --no-project --with pytest python -I -m pytest -q tests)   # Linux/macOS
 ```
 
 The `Live GraphQL schema contract` workflow also checks every CLI query and mutation against the
