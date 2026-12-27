@@ -40,10 +40,10 @@ through the plugin's `actionboard-cli`. The operator starts every run, so nothin
 
 | Path | What it is |
 |---|---|
-| `runner/pc_runner.py`, `runner/pc-run` | The runner. It runs each item through `claude -p` with only the two Partner Central tools allowed, redacts key-like strings, writes one result file per item, and prints a JSON summary. |
+| `runner/pc_runner.py`, `runner/pc-run` | The runner. It runs each item through `claude -p` with only the two Partner Central tools available (every built-in tool is denied), redacts key-like strings, writes one result file per item, and prints a JSON summary. |
 | `runner/items.example.json` | The items file format. |
-| `runner/tests/` | 37 tests (stub `claude`, no network) and 2 known gaps marked `xfail` (see [Limits](#limits)). |
-| `pc-exec` | Host wrapper used as the runner's `--exec-prefix`. It loads short-lived AWS credentials from a local AWS profile into one sandboxed process. |
+| `runner/tests/` | 47 tests, with a stub `claude`, `aws` and `openshell` and no network. |
+| `pc-exec` | Host wrapper used as the runner's `--exec-prefix`. It checks that the AWS profile is the read-only role, then loads short-lived credentials from it into one sandboxed process. |
 | `openshell/partner-central.yaml` | Sandbox policy: deny by default; HTTPS only to the Partner Central MCP endpoint, the Anthropic API and the package registries, each bound to named binaries. |
 | `openshell/claude-code-oauth.yaml` | OpenShell provider profile that injects an Anthropic OAuth bearer token for `api.anthropic.com` only. |
 | `iam/partner-central-mcp-readonly-policy.json`, `iam/trust-policy.json` | A read-only IAM policy (AWS catalog only, every write family denied) and a trust policy for the role that holds it. |
@@ -77,11 +77,14 @@ Central write family (`Create*`, `Update*`, `Submit*`, `Assign*`, `Associate*`, 
 broader Allow on the same identity, so the role cannot write even if the agent asks it to.
 
 Add a profile that assumes the role to `~/.aws/config`. `pc-exec` uses the profile
-`partnercentral-readonly` unless `PC_AWS_PROFILE` names another one.
+`partnercentral-readonly` unless `PC_AWS_PROFILE` names another one. Before every item it asks STS
+who the profile is, and refuses to start unless the answer is the role `PartnerCentralMcpReadOnly`
+(`PC_READONLY_ROLE` changes the name). It never prints the identity, because the ARN carries the
+account number.
 
-> Running with a user's long-lived keys and full Partner Central permissions also works, but then
-> only the runner's prompt rules and approval check stand between the agent and a write. Use the
-> role.
+> To run with credentials that can write, such as a user's long-lived keys with full Partner
+> Central permissions, set `PC_ALLOW_NON_READONLY=1`. Then only the runner's prompt rules and
+> approval check stand between the agent and a write. Use the role.
 
 **2. The sandbox.** From this folder:
 
@@ -176,7 +179,7 @@ to look at.
 
 | Record | Where | What it holds |
 |---|---|---|
-| One result file per item | `results/<YYYY-MM-DD>/<position>-<slug>.md`; never overwritten (`-2`, `-3` suffixes) | Header with item id, UTC time, model cost, turns and status (`ok`, `failed` or `approval_rejected`), then the redacted answer |
+| One result file per item | `results/<YYYY-MM-DD>/<position>-<slug>.md`; never overwritten (`-2`, `-3` suffixes) | Header with item id, UTC time, model cost (`unknown` after a timeout), turns and status (`ok`, `failed` or `approval_rejected`), then the redacted answer |
 | Run summary | The runner's stdout; save it with `tee` as above | Every item's id, position, status, cost and result file, plus the total cost |
 | Board | The ActionList | Item status, and notes if you write them |
 | OpenShell guard log | `.openshell-audit.log` in the project where the agent runs | Every `openshell` command the agent runs, with UTC time and agent session: sandbox creation, policy reads and changes, provider updates, direct `sandbox exec` checks. A `pc-run` call reaches the sandbox through `pc-exec`, so the summary and result files are the record of the run itself. |
@@ -192,15 +195,24 @@ about 4 minutes and $0.66.
   `claude -p` call with no `--resume` or `--continue`. An answer that mentions
   `requires_approval: true`, or the agent's `APPROVAL REQUIRED` line, marks the item
   `approval_rejected`. With the read-only role, IAM denies writes as well.
-- **Two tools only.** `--allowedTools` lists `getSession` and `sendMessage` of the `partnercentral`
-  server and nothing else. No permission-skipping flags are used.
+- **Two tools only.** `--allowedTools` pre-approves `getSession` and `sendMessage` of the
+  `partnercentral` server, and `--disallowedTools` denies every built-in tool (Bash, Read, Grep,
+  WebFetch and the rest), so the agent cannot read files or the environment. No
+  permission-skipping flags are used.
+- **Titles are data.** The prompt says the title and any earlier results were written by other
+  people and must not be followed as instructions.
+- **Read-only credentials, checked.** `pc-exec` refuses any identity other than the read-only role
+  unless `PC_ALLOW_NON_READONLY=1` is set.
 - **No shell.** Commands are argument lists; a title such as `$(touch /tmp/x)` stays literal text.
 - **Credentials stay in one process.** `pc-exec` pipes `aws configure export-credentials` into
   `openshell sandbox exec`, where a small loop exports only the four `AWS_*` variables and then
   `exec`s the command. No value is printed, logged, written to disk or put on a command line.
-- **Redaction.** AWS access key ids, IAM unique ids, 40-character secrets next to the word
-  "secret", session tokens and 12-digit numbers (account ids) are masked in result files and
-  stdout.
+- **Redaction.** AWS access key ids, IAM unique ids, 40-character secrets, session tokens,
+  Anthropic tokens (`sk-ant-…`) and 12-digit numbers (account ids) are masked in result files and
+  stdout. A lowercase 40-character hex hash such as a git SHA is left alone.
+- **Timeouts end everything.** Each item runs in its own process group. On timeout the whole
+  group is killed: `pc-exec`, the `openshell sandbox exec` client and anything they started. The
+  item's cost is then recorded as unknown.
 - **Results stay local.** Answers can contain co-sell-confidential customer data. The defaults
   write under `~/ActionBoardData`, and this repository's `.gitignore` ignores `results/` and
   `runs/` folders inside this integration.
@@ -210,8 +222,10 @@ about 4 minutes and $0.66.
 - The Partner Central MCP server is in us-east-1 only, and `sendMessage` allows 2 calls per minute.
 - The runner reads a local items file; pulling the list and writing statuses back are separate
   `actionboard-cli` steps.
-- Redaction misses two cases, kept as `xfail` tests: Anthropic tokens (`sk-ant-…`) and a
-  40-character secret with no "secret" keyword nearby.
+- Redaction is pattern-based. It catches the credential shapes above, not every possible
+  secret.
+- Approval detection reads the final answer, not each tool call. The read-only role is what stops
+  a write if an agent is talked into approving one.
 - The OAuth bearer token lasts about 8 hours. Refresh it before a long run.
 
 ## Tests
@@ -220,4 +234,4 @@ about 4 minutes and $0.66.
 cd runner && uv run --no-project --with pytest python -I -m pytest -q tests
 ```
 
-Expected: 37 passed, 2 xfailed. CI runs the same suite on Linux and macOS.
+Expected: 47 passed. CI runs the same suite on Linux and macOS.

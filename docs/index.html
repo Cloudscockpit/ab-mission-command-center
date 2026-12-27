@@ -881,10 +881,12 @@ actionboard-cli action status &lt;ITEM_ID&gt; Done --no-input --json</code></pre
       <div class="panel">
         <div class="panel-title"><h3>Why it can't write</h3><span class="badge">read-only</span></div>
         <ul>
-          <li>Only <code>getSession</code> and <code>sendMessage</code> are allowed.</li>
+          <li>Only <code>getSession</code> and <code>sendMessage</code> are available; every
+            built-in tool is denied.</li>
           <li>A proposed write comes back as <code>requires_approval</code>. The runner never
             approves it and marks the item <code>approval_rejected</code>.</li>
-          <li>The bundled IAM policy reads the AWS catalog only and denies every write family.</li>
+          <li>The bundled IAM policy reads the AWS catalog only and denies every write family, and
+            <code>pc-exec</code> refuses any other identity unless you opt out.</li>
           <li>The sandbox reaches only Partner Central, the Anthropic API and package registries.</li>
           <li>AWS credentials live in the one process that needs them; key-like strings and account
             numbers are masked in every result.</li>

@@ -19,6 +19,12 @@ prompt = args[args.index("-p") + 1]
 base = {{"is_error": False, "total_cost_usd": 0.25, "num_turns": 3, "permission_denials": []}}
 if "MODE:slow" in prompt:
     time.sleep(30)
+if "MODE:spawn" in prompt:
+    import subprocess
+    child = subprocess.Popen(["sleep", "60"])
+    with open(os.environ["STUB_PIDFILE"], "w") as f:
+        f.write(str(child.pid))
+    time.sleep(30)
 if "MODE:error" in prompt:
     base.update(is_error=True, result="boom")
 elif "MODE:approval" in prompt:

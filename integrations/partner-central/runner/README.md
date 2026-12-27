@@ -36,9 +36,12 @@ summary it prints. Setup, the ActionBoard steps and the safety model are in the
 - Prompts are read-only. If a response says `requires_approval` or proposes a write, the agent
   must stop and write "APPROVAL REQUIRED — rejected by runner", and the item gets the status
   `approval_rejected`. The runner has no code path that approves a write.
-- Only the two `partnercentral` tools (`getSession`, `sendMessage`) are allowed.
-- Results and stdout are redacted: AWS access key ids, IAM unique ids, secret-looking strings next
-  to "secret", session tokens and 12-digit numbers are masked.
+- Only the two `partnercentral` tools (`getSession`, `sendMessage`) are available: every built-in
+  tool is denied with `--disallowedTools`.
+- The prompt marks the title and earlier results as data, not instructions.
+- A timeout kills the item's whole process group, and its cost is recorded as unknown (`null`).
+- Results and stdout are redacted: AWS access key ids, IAM unique ids, 40-character secrets,
+  session tokens, Anthropic tokens and 12-digit numbers are masked.
 
 ## Output
 
@@ -54,5 +57,5 @@ every item is `ok`, otherwise 2.
 
     uv run --no-project --with pytest python -I -m pytest -q tests
 
-Expected: 37 passed, 2 xfailed. The tests use a stub `claude` on PATH and make no network calls.
-They need a POSIX shell, so CI runs them on Linux and macOS.
+Expected: 47 passed. The tests put stub `claude`, `aws` and `openshell` commands on PATH and make no
+network calls. They need a POSIX shell, so CI runs them on Linux and macOS.

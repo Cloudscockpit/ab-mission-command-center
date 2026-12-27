@@ -1,5 +1,8 @@
 import datetime as dt
 import json
+import os
+import signal
+import time
 from pathlib import Path
 
 import pc_runner
@@ -61,6 +64,31 @@ def test_timeout_failed(capsys, stub, make_items, tmp_path):
     )
     assert code == 2
     assert summary["items"][0]["status"] == "failed"
+
+
+def test_timeout_kills_the_whole_process_group(capsys, stub, make_items, tmp_path, monkeypatch):
+    prefix, _ = stub
+    pidfile = tmp_path / "grandchild.pid"
+    monkeypatch.setenv("STUB_PIDFILE", str(pidfile))
+    code, summary, _ = run(capsys, make_items(["MODE:spawn x"]), prefix, tmp_path / "r", ["--timeout", "2"])
+    pid = int(pidfile.read_text())
+    alive = True
+    try:
+        for _ in range(60):
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                alive = False
+                break
+            time.sleep(0.05)
+        assert not alive, "a process started by the timed-out item is still running"
+    finally:
+        if alive:
+            os.kill(pid, signal.SIGKILL)
+    item = summary["items"][0]
+    assert code == 2 and item["status"] == "failed"
+    assert item["cost_usd"] is None
+    assert "Cost USD: unknown" in Path(item["file"]).read_text()
 
 
 def test_uses_previous_concatenation(capsys, stub, make_items, tmp_path):

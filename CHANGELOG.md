@@ -9,11 +9,14 @@ tagged.
 - AWS Partner Central integration (`integrations/partner-central/`). Runs the items of an
   ActionBoard ActionList against the AWS Partner Central agents MCP server from a local OpenShell
   sandbox, one read-only question per item. It contains:
-  - The runner `pc-run`. It allows only the two Partner Central tools, never approves a write, and
-    marks an item `approval_rejected` when Partner Central asks for approval. It redacts key-like
-    strings and 12-digit numbers, writes one result file per item, and prints a JSON summary.
-  - The host wrapper `pc-exec`. It loads short-lived AWS credentials from a local profile into one
-    sandboxed process.
+  - The runner `pc-run`. It makes only the two Partner Central tools available and denies every
+    built-in tool. It never approves a write, and marks an item `approval_rejected` when Partner
+    Central asks for approval. It redacts key-like strings, Anthropic tokens and 12-digit numbers.
+    A timeout kills the item's whole process group. It writes one result file per item and prints
+    a JSON summary.
+  - The host wrapper `pc-exec`. It refuses any AWS identity other than the read-only role unless
+    `PC_ALLOW_NON_READONLY=1` is set. It then loads short-lived credentials from the profile into
+    one sandboxed process.
   - The sandbox network policy, an OpenShell provider profile for an Anthropic OAuth token, and a
     read-only IAM policy (AWS catalog only, every write family denied).
   - A guide to the ActionBoard loop: pull the list with `actionboard-cli`, run it, and write the

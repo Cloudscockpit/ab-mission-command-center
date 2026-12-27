@@ -53,14 +53,31 @@ def test_redaction_applied_to_result_file_and_title(capsys, stub, make_items, tm
     assert AKIA not in text and "123456789012" not in text and ACCT not in text
 
 
-@pytest.mark.xfail(reason="FINDING: runner does not redact sk-ant- tokens", strict=False)
 def test_redacts_anthropic_tokens():
     assert SKANT not in pc_runner.redact(f"token {SKANT}")
 
 
-@pytest.mark.xfail(reason="FINDING: a 40-char secret with no nearby 'secret' keyword is not redacted", strict=False)
 def test_redacts_bare_40_char_secret():
     assert SECRET40 not in pc_runner.redact(f"value {SECRET40}")
+
+
+def test_does_not_redact_a_lowercase_hex_sha():
+    sha = "0123456789abcdef" * 2 + "01234567"
+    assert pc_runner.redact(f"commit {sha}") == f"commit {sha}"
+
+
+def test_builtin_tools_are_disallowed():
+    # --allowedTools only pre-approves; read-only built-ins such as Read and Grep would still run.
+    cmd = pc_runner.build_cmd("pc-exec", "prompt", 1.0, None)
+    i = cmd.index("--disallowedTools")
+    denied = []
+    for c in cmd[i + 1:]:
+        if c.startswith("--"):
+            break
+        denied.append(c)
+    for tool in ("Bash", "Read", "Write", "Edit", "Glob", "Grep", "WebFetch", "WebSearch", "Task", "Agent", "NotebookEdit"):
+        assert tool in denied
+    assert not set(denied) & set(pc_runner.TOOLS)
 
 
 def test_tools_allowlist_exactly_two_partnercentral_tools():
@@ -112,7 +129,7 @@ def test_no_code_path_sends_approval():
     # no resume/continue: the runner cannot answer a requires_approval prompt in a later turn
     assert "--resume" not in src and "--continue" not in src
     # the only claude invocation is build_cmd, and run_item is the only subprocess user
-    assert src.count("subprocess.run(") == 1
+    assert src.count("subprocess.run(") + src.count("subprocess.Popen(") == 1
     cmd = pc_runner.build_cmd("pc-exec", "p", 1.0, None)
     assert not any("approve" in c.lower() for c in cmd if c != "p")
 

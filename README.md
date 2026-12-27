@@ -787,10 +787,12 @@ from a laptop:
 
 What keeps it safe:
 
-- Only the two Partner Central tools (`getSession`, `sendMessage`) are allowed.
+- Only the two Partner Central tools (`getSession`, `sendMessage`) are available; every built-in
+  tool is denied.
 - When Partner Central proposes a write, it asks for approval. The runner never gives it, and marks
   the item `approval_rejected` instead.
-- The bundled IAM policy denies every write as well.
+- The bundled IAM policy denies every write as well, and `pc-exec` refuses to run with any other
+  identity unless you opt out.
 - The sandbox can reach only the Partner Central endpoint, the Anthropic API and the package
   registries.
 - AWS credentials exist only inside the one process that needs them.
