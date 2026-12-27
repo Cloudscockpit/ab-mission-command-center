@@ -90,10 +90,13 @@ def build(src, out, models):
         out.add("agents/%s.md" % a.name, frontmatter.join(
             meta, render_text(a.body, NAME, values(), "agents/" + a.name)))
 
+    # Commands ship as skills: Cowork loads skills, and a same-named command plus skill
+    # would collide. A skill named start-mission is still invoked as /start-mission.
     for c in src.commands:
-        meta = target_meta(c.meta, NAME, drop=("name", "targets", "agent"))
-        out.add("commands/%s.md" % c.name, frontmatter.join(
-            meta, render_text(c.body, NAME, values(), "commands/" + c.name)))
+        meta = OrderedDict(name=c.name, description=c.meta["description"])
+        meta.update(target_meta(c.meta, NAME, drop=("name", "description", "targets", "agent")))
+        out.add("skills/%s/SKILL.md" % c.name, frontmatter.join(
+            meta, render_text(c.body, NAME, values(c.name), "commands/" + c.name)))
 
     for s in src.skills:
         if not s.for_target(NAME):

@@ -7,22 +7,22 @@ Antigravity CLI (`agy`) 1.4.7** (Windows 11, Python 3.14). Evidence for each row
 
 ✅ supported · ❌ not supported · — not used by this package
 
-| Capability | Claude Code | OpenCode | Codex CLI | Antigravity CLI |
-|---|---|---|---|---|
-| Skills (`SKILL.md`) | ✅ plugin `skills/` | ✅ `.opencode/skills`, `.agents/skills`, `.claude/skills` | ✅ `.agents/skills`, `~/.agents/skills` | ✅ `.agents/skills`, plugin `skills/` |
-| Custom agents / subagents | ✅ `agents/*.md` | ✅ `.opencode/agents/*.md` | ✅ `.codex/agents/*.toml` | ✅ `.agents/agents/*.md`, plugin `agents/` |
-| Dispatch tool | `Agent` | `task` | `spawn_agent` + `wait_agent` | `invoke_subagent` |
-| Nested delegation (subagent → subagent) | ❌ in practice (smoke round 1, defect 3) → session plays Black | ❌ by default (`subagent_depth` = 1) | ❌ by default (`agents.max_depth` = 1) | ✅ up to 10 levels (not needed) |
-| Slash commands with args | ✅ `commands/*.md`, `$ARGUMENTS` | ✅ `.opencode/commands/*.md`, `$ARGUMENTS` (TUI only: `opencode run` does not expand them on 2.x) | ❌ prompts are deprecated and user-level only → **skill** `$start-mission` | ❌ workflows are deprecated → **skill** `/start-mission` |
-| Pre-tool hook: block | ✅ live | ✅ 2.x `ctx.permission.hook("evaluate")`, live; 1.x `tool.execute.before` + throw | ✅ `PreToolUse` (payload and Windows command unit-tested; live denial needs the one-time `/hooks` trust, see [Open item](#open-item)) | ✅ `PreToolUse`, live |
-| Pre-tool hook: ask | ✅ | ✅ 2.x native; ❌ 1.x → static ask patterns | ❌ (parsed, unsupported) → `.rules` `prompt` | ✅ `force_ask`; ❌ under `toolPermission: always-proceed`, which approves it → denied instead (live) |
-| Post-tool hook (audit) | ✅ | ✅ `execute.after` (2.x), `tool.execute.after` (1.x) | ✅ `PostToolUse` | ✅ `PostToolUse` |
-| Shell tool name | `Bash`, or `PowerShell` on Windows | `shell` (2.x), `bash` (1.x) | `Bash`, `shell`, `exec_command`, `local_shell` | `run_command` |
-| Per-agent model | ✅ `opus`/`sonnet`/`inherit` | ✅ `provider/model` | ✅ `model` in agent TOML | ✅ tier only: `inherit`/`flash`/`pro` |
-| Per-agent tool restriction | ✅ `tools` | ✅ `permission` | ❌ (only `features.shell_tool = false`; sandbox is inherited) | ✅ `tools` |
-| MCP (Context7) | ✅ plugin `.mcp.json`; agents list the MCP tools | ✅ `opencode.json` `mcp` | ✅ `.codex/config.toml` `[mcp_servers]` | ✅ plugin `mcp_config.json`; agents set `inheritMcp` |
-| Plugin / package format | ✅ `.claude-plugin/plugin.json` + marketplace | — (files copied into `.opencode/`) | — (files installed into `.agents/` and `.codex/`; Codex plugins cannot carry agents) | ✅ `plugin.json` (`agy plugin validate --strict`) |
-| Project context file | `CLAUDE.md` | `AGENTS.md` | `AGENTS.md` | `AGENTS.md` / `GEMINI.md`, plugin `rules/AGENTS.md` |
+| Capability | Claude Code | OpenCode | Codex CLI | Antigravity CLI | Claude Cowork |
+|---|---|---|---|---|---|
+| Skills (`SKILL.md`) | ✅ plugin `skills/` | ✅ `.opencode/skills`, `.agents/skills`, `.claude/skills` | ✅ `.agents/skills`, `~/.agents/skills` | ✅ `.agents/skills`, plugin `skills/` | ✅ plugin `skills/` |
+| Custom agents / subagents | ✅ `agents/*.md` | ✅ `.opencode/agents/*.md` | ✅ `.codex/agents/*.toml` | ✅ `.agents/agents/*.md`, plugin `agents/` | ✅ `agents/*.md` |
+| Dispatch tool | `Agent` | `task` | `spawn_agent` + `wait_agent` | `invoke_subagent` | `Agent` (when granted) |
+| Nested delegation (subagent → subagent) | ❌ in practice (smoke round 1, defect 3) → session plays Black | ❌ by default (`subagent_depth` = 1) | ❌ by default (`agents.max_depth` = 1) | ✅ up to 10 levels (not needed) | ❌ in practice, and the `Agent` tool may be absent → single-agent fallback |
+| Slash commands with args | ✅ `commands/*.md`, `$ARGUMENTS` | ✅ `.opencode/commands/*.md`, `$ARGUMENTS` (TUI only: `opencode run` does not expand them on 2.x) | ❌ prompts are deprecated and user-level only → **skill** `$start-mission` | ❌ workflows are deprecated → **skill** `/start-mission` | ✅ `commands/*.md`; also shipped as skill `start-mission` |
+| Pre-tool hook: block | ✅ live | ✅ 2.x `ctx.permission.hook("evaluate")`, live; 1.x `tool.execute.before` + throw | ✅ `PreToolUse` (payload and Windows command unit-tested; live denial needs the one-time `/hooks` trust, see [Open item](#open-item)) | ✅ `PreToolUse`, live | ✅ same hook; fails open if `sh` or Python 3.9+ is missing |
+| Pre-tool hook: ask | ✅ | ✅ 2.x native; ❌ 1.x → static ask patterns | ❌ (parsed, unsupported) → `.rules` `prompt` | ✅ `force_ask`; ❌ under `toolPermission: always-proceed`, which approves it → denied instead (live) | ✅ |
+| Post-tool hook (audit) | ✅ | ✅ `execute.after` (2.x), `tool.execute.after` (1.x) | ✅ `PostToolUse` | ✅ `PostToolUse` | ✅ |
+| Shell tool name | `Bash`, or `PowerShell` on Windows | `shell` (2.x), `bash` (1.x) | `Bash`, `shell`, `exec_command`, `local_shell` | `run_command` | `Bash` |
+| Per-agent model | ✅ `opus`/`sonnet`/`inherit` | ✅ `provider/model` | ✅ `model` in agent TOML | ✅ tier only: `inherit`/`flash`/`pro` | ✅ `opus`/`sonnet`/`inherit` |
+| Per-agent tool restriction | ✅ `tools` | ✅ `permission` | ❌ (only `features.shell_tool = false`; sandbox is inherited) | ✅ `tools` | ✅ `tools` |
+| MCP (Context7) | ✅ plugin `.mcp.json`; agents list the MCP tools | ✅ `opencode.json` `mcp` | ✅ `.codex/config.toml` `[mcp_servers]` | ✅ plugin `mcp_config.json`; agents set `inheritMcp` | ✅ remote Context7; `actionboard` MCP needs uv, git, network |
+| Plugin / package format | ✅ `.claude-plugin/plugin.json` + marketplace | — (files copied into `.opencode/`) | — (files installed into `.agents/` and `.codex/`; Codex plugins cannot carry agents) | ✅ `plugin.json` (`agy plugin validate --strict`) | ✅ `.claude-plugin/plugin.json` + GitHub marketplace |
+| Project context file | `CLAUDE.md` | `AGENTS.md` | `AGENTS.md` | `AGENTS.md` / `GEMINI.md`, plugin `rules/AGENTS.md` | `CLAUDE.md` |
 
 ## How the gaps are handled
 

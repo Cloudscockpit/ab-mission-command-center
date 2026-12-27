@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.4.3 — 2026-12-05
+
+### Added
+- Claude Cowork compatibility. The plugin installs from the GitHub marketplace and runs in Cowork.
+- Single-agent fallback. When the Black Agent runs as a subagent without the `Agent` tool, it does
+  recon itself, presents the plan, and stops. The main session dispatches Red, Blue and Yellow after
+  your `go`.
+- `start-mission` is also available as a skill, for runtimes that do not expand plugin commands.
+- A "Using in Claude Cowork" section in the README, and a Cowork column in
+  `docs/capability-matrix.md`.
+
+### Changed
+- Hooks never block when POSIX `sh` is missing: the OpenShell guard is skipped and the command runs.
+  Without Python 3.9+, commands that mention openshell still prompt for confirmation.
+- Docs now note the Cowork caveats: the optional `actionboard` MCP server needs uv, git and network
+  access, and Context7 is a remote MCP server.
+- The MCP and `actionboard-cli` pins move to `@v1.4.3`. The tag must exist before the pin resolves.
+
 ## 1.4.2 — 2026-12-01
 
 ### Added

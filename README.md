@@ -53,6 +53,45 @@ Prefer the terminal? The same steps are `actionboard-cli signup --region bd`, th
 `ab login` and `ab select`. Both commands are described
 under [Commands in your terminal](#commands-in-your-terminal).
 
+## Using in Claude Cowork
+
+**Install.** In Cowork, add the GitHub marketplace `Cloudscockpit/ab-mission-command-center`, then
+install `actionboard-v5-agentformation`. From a terminal with Claude Code the equivalent is the two
+`/plugin` commands in [Claude Code](#1-claude-code).
+
+**Update or re-sync an old copy** (for example a stale 0.6.1). Update the marketplace, then update
+the plugin; if the version does not change, uninstall and install again:
+
+```sh
+claude plugin marketplace update
+claude plugin update actionboard-v5-agentformation@actionboard-v5-agentformation
+claude plugin details actionboard-v5-agentformation@actionboard-v5-agentformation
+```
+
+Check that the installed copy is version `1.4.3` (for example, its `plugin.json` in the plugin
+cache). In Cowork, open the plugin's page to check the version, and remove and reinstall the plugin
+if it is still on an older version.
+
+**Prerequisites.**
+- Optional `actionboard` MCP server: [uv](https://docs.astral.sh/uv/) (`uvx`), git, and network
+  access, because `uvx` fetches the pinned release from GitHub. Without them, missions still run;
+  only ActionBoard sign-in and sync are unavailable.
+- OpenShell guard hook: POSIX `sh` and Python 3.9+. Without `sh` (for example native Windows
+  without Git Bash) the guard is skipped and commands run unguarded. Without Python 3.9+, commands
+  that mention openshell prompt for confirmation instead of being checked.
+- Context7 is a remote MCP server and needs network access.
+
+**Single-agent mode.** If the Black Agent runs as a subagent without the `Agent` tool, it cannot
+dispatch anyone. It does recon itself, shows the Brief, Assignments, Skills Gap and Risk Register,
+and stops. After you reply `go`, the main session dispatches Red, Blue and Yellow. You can also
+start with the `start-mission` skill, which makes the main session play Black Agent.
+
+## What's new in 1.4.3
+
+- **Claude Cowork support.** Single-agent fallback, `start-mission` as a skill, hooks that never
+  block when `sh` is missing, and
+  a [Cowork section](#using-in-claude-cowork).
+
 ## What's new in 1.4.2
 
 - **One ActionBoard MCP server for every CLI.** Sign-in, Pods and Boards, and fetching and
