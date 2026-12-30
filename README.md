@@ -147,6 +147,39 @@ your project until you reply `go`.
 >    ```
 > 3. **Windows Users (`python` vs `py`):** If running `python` launches the Microsoft Store on Windows, simply use `py` instead.
 
+### ActionBoard MCP server (all CLIs)
+
+The `actionboard` MCP server gives your agent the `ab_*` tools for signing in to ActionBoard and
+fetching and submitting missions. It needs [uv](https://docs.astral.sh/uv/) on PATH; `uvx` downloads
+[`actionboard-mcp`](https://pypi.org/project/actionboard-mcp/) from PyPI on first use.
+
+**Already installed the plugin or ran the installer below?** The server is registered for you; skip
+the add command and just check it.
+
+**Only want the MCP server?** Run the line for your CLI in your project folder:
+
+| CLI | Add the server | Saved in | Check it |
+|---|---|---|---|
+| Claude Code | `claude mcp add actionboard --scope project -- uvx actionboard-mcp` | `.mcp.json` (this project) | `claude mcp list` |
+| OpenCode | `opencode mcp add actionboard -- uvx actionboard-mcp` | `opencode.json` (this project; `--global` for all) | `opencode mcp list` |
+| Codex CLI | `codex mcp add actionboard -- uvx actionboard-mcp` | `~/.codex/config.toml` (all projects) | `codex mcp list` |
+| Antigravity CLI | `agy mcp add actionboard uvx actionboard-mcp` | `~/.gemini/config/mcp_config.json` (all projects) | `agy mcp list` |
+
+Restart the CLI, then ask the agent to "log in to ActionBoard". Claude Code asks you to approve a
+project server the first time.
+
+- **Codex:** add `tool_timeout_sec = 330` under `[mcp_servers.actionboard]` in
+  `~/.codex/config.toml`, so the browser sign-in has time to finish.
+- **OpenCode:** if `opencode mcp list` shows `actionboard` as failed with a protocol error (seen on
+  2.4.5), add `"protocol": "legacy"` to the `actionboard` entry in `opencode.json`. The installer sets
+  this for you; if you installed earlier, re-run the install command.
+- **Sign-in times out?** Run `uvx --from actionboard-mcp ab login` in a terminal; the server uses the
+  same session.
+- **Mission files land in the wrong folder?** Add `--project-dir /absolute/path/to/your-project`
+  after `actionboard-mcp`.
+
+For Cursor and Claude Desktop, see the [package README](packages/actionboard-mcp/README.md#install-in-your-mcp-client).
+
 ### 1. Claude Code
 
 **Requirements:** Claude Code (tested with 2.1.310). Python 3.9+ on PATH for the OpenShell guard
@@ -170,7 +203,7 @@ If the install summary says `Run /reload-plugins to activate.`, run `/reload-plu
 claude plugin details actionboard-v5-agentformation@actionboard-v5-agentformation
 ```
 
-The plugin brings its own Context7 MCP server; `/mcp` inside Claude Code lists it.
+The plugin brings its own Context7 and `actionboard` MCP servers; `/mcp` inside Claude Code lists both.
 
 **Start a mission:**
 
@@ -250,15 +283,16 @@ python scripts/install.py --target opencode --project /path/to/your-project
 ```
 
 Use `--global` instead of `--project …` to install for every project
-(`~/.config/opencode/`). A project install writes to `<project>/.opencode/` and adds Context7 to
-`<project>/opencode.json` (a `context7` server you already have is left alone). The installer
+(`~/.config/opencode/`). A project install writes to `<project>/.opencode/` and adds the Context7 and
+`actionboard` MCP servers to `<project>/opencode.json` (servers you already have are left alone). The installer
 asks whether to install Graphify and whether to turn on terse output; skip the questions with
 `--with graphify,terse` or `--without graphify,terse`.
 
 **Check it loaded** — from the project directory:
 
 ```sh
-opencode mcp list        # context7 should show as connected
+opencode mcp list        # context7 and actionboard should show as connected
+                         # actionboard failed? see "ActionBoard MCP server" above
 ```
 
 Then start `opencode` and type `/`: `start-mission` and the other commands are listed.
@@ -355,8 +389,8 @@ python scripts/install.py --target codex --project /path/to/your-project
 ```
 
 A project install writes skills to `<project>/.agents/skills/`, agents, rules and hooks to
-`<project>/.codex/`, a block in `<project>/AGENTS.md`, and Context7 to
-`<project>/.codex/config.toml`. Use `--global` for `~/.agents/skills/` and `~/.codex/`. The
+`<project>/.codex/`, a block in `<project>/AGENTS.md`, and the Context7 and
+`actionboard` MCP servers to `<project>/.codex/config.toml`. Use `--global` for `~/.agents/skills/` and `~/.codex/`. The
 installer asks about Graphify and terse output (or pass `--with` / `--without graphify,terse`).
 
 **Trust the hooks (required once):** start `codex` in the project, run `/hooks`, and trust the
@@ -366,7 +400,7 @@ the hooks change.
 **Check it loaded:**
 
 ```sh
-codex mcp list           # context7 should be listed
+codex mcp list           # context7 and actionboard should be listed
 ```
 
 In Codex, `/skills` lists `start-mission` and the other skills.
@@ -461,7 +495,8 @@ python scripts/install.py --target antigravity --project /path/to/your-project
 ```
 
 A project install writes the plugin to
-`<project>/.agents/plugins/actionboard-v5-agentformation/`, with its own Context7 MCP config. Use
+`<project>/.agents/plugins/actionboard-v5-agentformation/`, with its own MCP config for
+Context7 and `actionboard`. Use
 `--global` for `~/.gemini/config/plugins/actionboard-v5-agentformation/`. The installer asks
 about Graphify and terse output (or pass `--with` / `--without graphify,terse`).
 
@@ -639,7 +674,7 @@ The plugin talks to ActionBoard through the **`actionboard` MCP server**
 ([`packages/actionboard-mcp`](packages/actionboard-mcp)), which every install registers for you and
 `uvx` starts on demand. The agent calls its `ab_*` tools (`ab_login`, `ab_fetch_mission`,
 `ab_submit_mission`, …). Any other MCP client, such as Cursor or Claude Desktop, can use the same
-server; the package README has copy-paste configs.
+server. To add it by hand, see [ActionBoard MCP server](#actionboard-mcp-server-all-clis).
 
 ### Commands in your CLI
 

@@ -32,9 +32,10 @@ def mcp_json(shape):
                    "actionboard": OrderedDict([("command", "uvx"), ("args", ACTIONBOARD_MCP_ARGS)])}
         return json.dumps({"mcpServers": servers}, indent=2)
     if shape == "opencode":
+        # OpenCode 2.4.5 cannot connect to actionboard-mcp without protocol "legacy"; 1.x ignores the key.
         servers = {"context7": OrderedDict([("type", "remote"), ("url", CONTEXT7_URL), ("enabled", True)]),
                    "actionboard": OrderedDict([("type", "local"), ("command", ["uvx"] + ACTIONBOARD_MCP_ARGS),
-                                               ("enabled", True)])}
+                                               ("protocol", "legacy"), ("enabled", True)])}
         return json.dumps({"mcp": servers}, indent=2)
     raise ValueError(shape)
 

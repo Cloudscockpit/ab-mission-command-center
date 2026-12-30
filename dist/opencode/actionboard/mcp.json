@@ -13,6 +13,7 @@
         "actionboard-mcp==0.1.2",
         "actionboard-mcp"
       ],
+      "protocol": "legacy",
       "enabled": true
     }
   }

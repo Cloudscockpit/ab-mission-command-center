@@ -257,7 +257,7 @@ class Lint(unittest.TestCase):
             self.assertEqual(json.loads(read(DIST, *parts))["mcpServers"]["actionboard"],
                              {"command": "uvx", "args": args}, parts)
         self.assertEqual(json.loads(read(DIST, "opencode", "actionboard", "mcp.json"))["mcp"]["actionboard"],
-                         {"type": "local", "command": ["uvx"] + args, "enabled": True})
+                         {"type": "local", "command": ["uvx"] + args, "protocol": "legacy", "enabled": True})
         toml = read(DIST, "codex", ".codex", "actionboard", "mcp.toml")
         self.assertIn('[mcp_servers.actionboard]\ncommand = "uvx"\nargs = %s\n' % json.dumps(args), toml)
         self.assertIn("tool_timeout_sec = 330", toml)  # ab_login waits for the browser sign-in
