@@ -18,3 +18,7 @@ packages/installer-py/build/
 packages/actionboard-mcp/uv.lock
 packages/actionboard-mcp/dist/
 packages/actionboard-mcp/build/
+
+# Local PyPI credentials, never commit
+/ab-mission-command-center.txt
+/PyPI-Recovery-Codes-*.txt
