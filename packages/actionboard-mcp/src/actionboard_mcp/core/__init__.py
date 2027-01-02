@@ -170,6 +170,8 @@ def fetch_mission(mission_id=None, invitation_id=None, pod_id=None, board_id=Non
     result = {k: s.get(k) or None for k in ("mission_dir", "mission_id", "title", "status", "board_id", "pod_id",
                                             "plan_id", "invitation_id")}
     result.update(files_written=s["files_written"], untrusted_content=True, notice=UNTRUSTED_NOTICE)
+    if s.get("changes") is not None:
+        result["changes"] = s["changes"]
     if warnings:
         result["warnings"] = warnings
     return redact(result)

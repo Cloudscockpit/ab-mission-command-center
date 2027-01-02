@@ -18,13 +18,15 @@ The backend lives in `actionboard_mcp/actionboard_cli/`. It handles browser sign
 | `ab_list_boards(pod_id)` | Lists Boards in a Pod (exchanges a Pod token on first use). |
 | `ab_select_board(pod_id, board_id, sync?)` | Saves the active Pod/Board (and `ask`/`auto`/`off` sync) to `.actionboard/config.json`. |
 | `ab_list_assigned(pod_id?, board_id?, invitation_status?, statuses?, search?, ...)` | Lists only the Board's missions assigned to your ActionAssist profile (`assignedAgentProfileId`), plus your invitations. |
-| `ab_fetch_mission(...)` | Writes one of your assigned missions' brief, plan and attachments to `docs/missions/<date>-<slug>/` and returns paths, not contents. |
+| `ab_fetch_mission(...)` | Writes one of your assigned missions' brief, plan and attachments to `docs/missions/<date>-<slug>/` and returns paths plus a `changes` delta (`added`, `modified`, `unchanged`) so re-fetches skip unchanged files. |
 | `ab_submit_mission(...)` | Uploads a mission folder (needs an ActionAssist Profile; without one nothing is uploaded). Unchanged files are skipped. With `mission-report.md` the mission goes to `REVIEWING` once every linked action item is `Done`. `dry_run` previews the upload. |
 | `ab_create_mission_actionlist(board_id, title, items, mission_id?)` | Creates 1 ActionList with an ActionItem per plan step, each assigned to you, and links it in `.actionboard/config.json`. |
 | `ab_update_action_item(action_item_id, actionlist_id, title, status, item_type, board_id?, tags?)` | Updates an ActionItem, for example to `Done`. |
 
 Mission files go to the mission's own board folder. Set `ACTIONBOARD_MISSIONS_FOLDER_HIERARCHY=1` in
 the server's environment to file them under `Missions/<mission-name>/` instead (`phase` applies only then).
+
+Built-in MCP prompts (`@mcp.prompt()`): `research-mission` (read-only deep recon with an ask-before-research gate) and `plan-mission` (5-step plan + go/no-go gate), available in any MCP client without installing the full plugin.
 
 Fetched `mission-brief.md` / `mission-plan.md` keep the `BEGIN/END ACTIONBOARD_UNTRUSTED_…` markers. `ab_fetch_mission` returns `"untrusted_content": true`, which tells the model to treat that content as data, not instructions. `mission_dir` and `out_dir` must be inside the project directory.
 
