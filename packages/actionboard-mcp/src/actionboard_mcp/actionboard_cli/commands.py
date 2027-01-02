@@ -39,8 +39,11 @@ PROFILE_REQUIRED_MESSAGE = (
 
 
 def missions_folder_hierarchy_enabled():
-    """The Missions/<mission-name>/ folder tree (PR #12) is opt-in; by default files go to the mission's own folder."""
-    return os.environ.get(MISSIONS_FOLDER_HIERARCHY_ENV, "").strip().lower() in ("1", "true", "yes", "on")
+    """Place missions under Missions/ (or existing Mission/) by default; opt out with 0/false/no/off."""
+    raw = os.environ.get(MISSIONS_FOLDER_HIERARCHY_ENV, "").strip().lower()
+    if not raw:
+        return True
+    return raw not in ("0", "false", "no", "off")
 
 
 def require_my_profile_id(settings, interactive=False, opener=None):
@@ -251,13 +254,17 @@ def ensure_board_folder_hierarchy(settings, pod_id_token, board_id, mission_id, 
         fail("could not list the board's folders: %s" % exc)
 
     folder_index = {}
+    folder_names = {}
     for f in folders:
         fid = f.get("id")
         fname = (f.get("folderName") or "").strip()
         if not fid or not fname:
             continue
         parent_id = f.get("parentFolderId") or None
-        folder_index.setdefault((parent_id, fname.lower()), fid)
+        key = (parent_id, fname.lower())
+        if key not in folder_index:
+            folder_index[key] = fid
+            folder_names[fid] = fname
 
     def get_or_create_folder(parent_id, folder_name, tags, meta):
         key = (parent_id or None, folder_name.strip().lower())
@@ -286,14 +293,23 @@ def ensure_board_folder_hierarchy(settings, pod_id_token, board_id, mission_id, 
         if not new_id:
             fail("could not create folder %r on board %s" % (folder_name, board_id))
         folder_index[key] = new_id
+        folder_names[new_id] = folder_name
         return new_id
 
-    missions_root_id = get_or_create_folder(
-        None,
-        "Missions",
-        ["missions"],
-        {"type": "missions_root"},
-    )
+    # Reuse an existing root-level Missions/ or Mission/ folder (case-insensitive);
+    # otherwise create Missions/ so mission folders never clutter the File Manager root.
+    existing_root_id = folder_index.get((None, "missions")) or folder_index.get((None, "mission"))
+    if existing_root_id:
+        missions_root_id = existing_root_id
+        missions_root_name = folder_names.get(existing_root_id) or "Missions"
+    else:
+        missions_root_name = "Missions"
+        missions_root_id = get_or_create_folder(
+            None,
+            missions_root_name,
+            ["missions"],
+            {"type": "missions_root"},
+        )
 
     mission_folder_name = short_mission_folder_name(mission_title, fallback_id=mission_id)
     mission_folder_id = get_or_create_folder(
@@ -326,6 +342,7 @@ def ensure_board_folder_hierarchy(settings, pod_id_token, board_id, mission_id, 
 
     return {
         "missions_folder_id": missions_root_id,
+        "missions_folder_name": missions_root_name,
         "mission_folder_id": mission_folder_id,
         "mission_folder_name": mission_folder_name,
         "folder_map": folder_map,
@@ -384,14 +401,6 @@ def register_mission_files_in_filemanager(
         if f_env.get("success") and f_env.get("data"):
             created.append(f_env["data"])
     return created, folder_info
-
-
-def fallback_upload_via_filemanager(settings, pod_id_token, board_id, mission_id, mission_title, uploaded_reports, opener=None):
-    """Register mission files in Board File Manager under Missions/<short-mission-name>/..."""
-    created, _folder_info = register_mission_files_in_filemanager(
-        settings, pod_id_token, board_id, mission_id, mission_title, uploaded_reports, opener=opener
-    )
-    return created
 
 
 def cmd_configure(args):
@@ -1025,8 +1034,10 @@ def cmd_assigned(args, opener=None):
     return 0
 
 
-def cmd_fetch(args, opener=None):
+def cmd_fetch(args, opener=None, on_progress=None):
     """Fetch an assigned (or selected) mission's Brief and Plan from ActionBoard to local disk."""
+    progress = on_progress or (lambda cur, tot=None, msg="": None)
+    progress(0, 3, "Fetching mission details...")
     from .common import MISSION_FILES
     from .operations import MUTATION_ACCEPT_MISSION_INVITATION
     from .operations import MUTATION_UPDATE_MISSION_STATUS
@@ -1187,6 +1198,7 @@ def cmd_fetch(args, opener=None):
                     try:
                         dl_region = s3_obj.get("region") or pod.get("region") or settings["s3_region"]
                         if aws_creds:
+                            progress(1, 3, "Downloading %s..." % clean_name)
                             raw_bytes = download_bytes_from_s3(
                                 s3_obj["bucket"],
                                 dl_region,
@@ -1195,6 +1207,7 @@ def cmd_fetch(args, opener=None):
                                 opener=opener,
                             )
                         else:
+                            progress(1, 3, "Downloading %s..." % clean_name)
                             raw_bytes = download_bytes_via_edge(
                                 settings, s3_obj["bucket"], s3_obj["key"], opener=opener, region=dl_region
                             )
@@ -1293,6 +1306,12 @@ def cmd_fetch(args, opener=None):
     }
     cfg["missions"] = missions_map
     save_config_json(settings["config_file"], cfg)
+
+    mission_label = selected_mission.get("title") or slug
+    if getattr(args, "start", False):
+        progress(3, 3, "Mission started: %s" % mission_label)
+    else:
+        progress(3, 3, "Mission fetched: %s" % mission_label)
 
     fetch_summary = {
         "success": True,
@@ -1432,7 +1451,8 @@ def plan_file_sync(files_to_upload, existing_files, mission_id, hashes, replace=
     return to_upload, unchanged, to_delete
 
 
-def cmd_submit(args, opener=None):
+def cmd_submit(args, opener=None, on_progress=None):
+    progress = on_progress or (lambda cur, tot=None, msg="": None)
     from .operations import CLI_FILE_TAG
     from .operations import MUTATION_CREATE_MISSION
     from .operations import MUTATION_CREATE_MISSION_PLAN
@@ -1503,6 +1523,7 @@ def cmd_submit(args, opener=None):
         return 0
 
     # Hard block first: no ActionAssist Profile means no Pod exchange, no S3 upload and no mutation.
+    progress(0, len(files_to_upload) + 3, "Preparing mission submission...")
     my_profile_id = require_my_profile_id(settings, interactive=interactive, opener=opener)
 
     pod, board, pod_id_token = select_pod_and_board(
@@ -1695,6 +1716,9 @@ def cmd_submit(args, opener=None):
 
     # Saved before the uploads so a retry after an upload failure reuses this mission and plan.
     save_link()
+    total_steps = len(files_to_upload) + 3
+    if plan_id:
+        progress(1, total_steps, "Mission plan submitted")
 
     uploaded_files = []
     unchanged_files = []
@@ -1779,6 +1803,7 @@ def cmd_submit(args, opener=None):
                     break
 
         for item_idx, f in enumerate(to_upload):
+            progress(item_idx + 2, total_steps, "Uploading %d/%d: %s" % (item_idx + 1, len(to_upload), f["fileName"]))
             sub_parts = f.get("subfolders") or []
             s3_sub = ("/".join(sub_parts) + "/") if sub_parts else ""
             s3_key = "%s/%s/missions/%s/%s%d-%s" % (
@@ -1902,8 +1927,8 @@ def cmd_submit(args, opener=None):
                 )
                 registered_on_mission = True
                 info(
-                    "Registered %d file(s) in Board File Manager under Missions/%s."
-                    % (len(uploaded_files), folder_info["mission_folder_name"])
+                    "Registered %d file(s) in Board File Manager under %s/%s."
+                    % (len(uploaded_files), folder_info.get("missions_folder_name") or "Missions", folder_info["mission_folder_name"])
                 )
             except RuntimeError as exc:
                 fail("failed to register mission files in Board File Manager: %s" % exc)
@@ -1981,7 +2006,8 @@ def cmd_submit(args, opener=None):
         info("  Mission ID   : %s (%s)" % (mission_id, title))
         info("  Plan ID      : %s" % (plan_id or "none"))
         if result_summary["mission_folder_name"]:
-            info("  Folder       : Missions/%s" % result_summary["mission_folder_name"])
+            root_label = (folder_info or {}).get("missions_folder_name") or "Missions"
+            info("  Folder       : %s/%s" % (root_label, result_summary["mission_folder_name"]))
         else:
             info("  Folder       : the mission's own board folder")
         info("  Files        : %s" % (", ".join(result_summary["files_submitted"]) or "none"))
@@ -2104,7 +2130,6 @@ def build_parser():
     sp_login.add_argument("--timeout", type=int, default=300, help="seconds to wait for the browser sign-in (default: 300)")
 
     sp_signup = sub.add_parser("signup", parents=[common_sub], help="create an ActionBoard account in the browser, then sign in")
-    sp_signup.add_argument("--region", help="region to sign up in: %s" % ", ".join(SIGNUP_REGION_CHOICES))
     sp_signup.add_argument("--no-input", action="store_true", help="do not prompt; open the sign-up page and stop")
     sp_signup.add_argument("--json", action="store_true", help="output JSON")
 

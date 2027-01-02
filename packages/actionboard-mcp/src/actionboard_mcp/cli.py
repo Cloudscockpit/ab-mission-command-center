@@ -9,7 +9,8 @@ from . import core
 def build_parser():
     p = argparse.ArgumentParser(prog="ab", description="ActionBoard missions from the terminal (JSON output).")
     sub = p.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("status", help="login state and selected Pod/Board")
+    s = sub.add_parser("status", help="login state and selected Pod/Board")
+    s.add_argument("--assigned", action="store_true", help="also list assigned missions and invitations")
     s = sub.add_parser("login", help="sign in through the browser")
     s.add_argument("--provider", choices=core.PROVIDERS)
     s.add_argument("--region", choices=("bd", "us", "asia", "usa"),
@@ -57,12 +58,13 @@ def build_parser():
     s.add_argument("--mission-id")
     s.add_argument("--type", dest="item_type", choices=core.ACTION_TYPES, default="SWE")
     s.add_argument("--tag", action="append", dest="tags")
-    s = sub.add_parser("action-update", help="update an ActionItem (e.g. --status Done)")
-    s.add_argument("--id", required=True, dest="action_item_id")
-    s.add_argument("--list", required=True, dest="actionlist_id")
-    s.add_argument("--title", required=True)
-    s.add_argument("--status", required=True, choices=core.ACTION_STATUSES)
-    s.add_argument("--type", required=True, dest="item_type", choices=core.ACTION_TYPES)
+    s = sub.add_parser("action-update", help="update one or more ActionItems (e.g. --status Done)")
+    s.add_argument("--id", action="append", required=True, dest="action_item_ids",
+                   help="ActionItem id (repeat for batch update)")
+    s.add_argument("--list", dest="actionlist_id")
+    s.add_argument("--title")
+    s.add_argument("--status", choices=core.ACTION_STATUSES)
+    s.add_argument("--type", dest="item_type", choices=core.ACTION_TYPES)
     s.add_argument("--board")
     s.add_argument("--tag", action="append", dest="tags")
     s = sub.add_parser("action-items", help="list an ActionList's items and whether all are Done")
@@ -85,7 +87,7 @@ def _filter_kw(a):
 
 def dispatch(a):
     return {
-        "status": lambda: core.auth_status(),
+        "status": lambda: core.auth_status(include_assigned=a.assigned),
         "login": lambda: core.login(provider=a.provider, timeout=a.timeout, region=a.region),
         "logout": lambda: core.logout(),
         "pods": lambda: core.list_pods(),
@@ -99,8 +101,16 @@ def dispatch(a):
         "progress": lambda: core.post_progress(a.mission_dir, a.mission_id, a.status, a.comment),
         "mission-actionlist": lambda: core.create_mission_actionlist(a.board, a.title, a.items, a.mission_id,
                                                                      a.item_type, a.tags),
-        "action-update": lambda: core.update_action_item(a.action_item_id, a.actionlist_id, a.title, a.status,
-                                                         a.item_type, a.board, a.tags),
+        "action-update": lambda: (
+            core.update_action_item(
+                updates=[{"action_item_id": i} for i in a.action_item_ids],
+                actionlist_id=a.actionlist_id, title=a.title, status=a.status,
+                item_type=a.item_type, board_id=a.board, tags=a.tags,
+            ) if len(a.action_item_ids) > 1 else core.update_action_item(
+                a.action_item_ids[0], a.actionlist_id, a.title, a.status,
+                a.item_type, a.board, a.tags,
+            )
+        ),
         "action-items": lambda: core.get_action_items(a.actionlist_id),
     }[a.cmd]()
 

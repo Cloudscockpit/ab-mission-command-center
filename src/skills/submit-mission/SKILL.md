@@ -29,15 +29,16 @@ Call `ab_submit_mission`. Arguments, all optional:
   user which items are pending. Pass `allow_pending_actions: true` only when the user says to submit anyway.
 - `dry_run: true`: list what would be uploaded, without logging in or changing anything.
 - `keep_old: true`: keep previous versions of changed files instead of replacing them.
-- `phase`: a phase or milestone subfolder; used only with the `Missions/` tree below.
+- `phase`: optional phase or milestone subfolder inside the mission's folder under `Missions/`.
 
 Submitting needs an ActionAssist Profile. Without one the tool fails with "an ActionAssist Profile is
 required" before it uploads or changes anything: tell the user to create their profile in the
 ActionBoard app, then try again.
 
-Files land in the mission's own folder on the board. The `Missions/<mission-name>/` folder tree is
-off by default; it is used only when `ACTIONBOARD_MISSIONS_FOLDER_HIERARCHY=1` is set in the MCP
-server's environment. Re-submitting is idempotent: `skipped_files` lists unchanged files, and only files this
+Files land under the board's `Missions/<mission-name>/` folder by default (reusing an existing root
+`Missions/` or `Mission/` folder if present, or creating `Missions/` otherwise). Set
+`ACTIONBOARD_MISSIONS_FOLDER_HIERARCHY=0` in the MCP server's environment to file them directly in
+the mission's own board folder instead. Re-submitting is idempotent: `skipped_files` lists unchanged files, and only files this
 integration uploaded are ever replaced; files people uploaded in the app are never touched.
 Report `uploaded_files`, `skipped_files` and `status` to the user in one or two lines.
 
