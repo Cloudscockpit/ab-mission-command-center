@@ -12,16 +12,16 @@ The backend lives in `actionboard_mcp/actionboard_cli/`. It handles browser sign
 
 | Tool | What it does |
 |---|---|
-| `ab_auth_status` | Login state, token store, active Pod/Board and sync mode. It never returns tokens. |
+| `ab_auth_status(include_assigned?)` | Login state, region, token store, active Pod/Board and sync mode. Set `include_assigned=True` to also return assigned missions/invitations in the same call. Never returns tokens. |
 | `ab_login(provider?, region?)` | Opens the ActionBoard sign-in page in your browser and blocks until you finish (up to 5 min). Pass `region="us"` (`us-east-1`, `actionboard.ai`) or `region="bd"` (`ap-southeast-1`, `actionboard.com.bd`). Never takes a password. |
 | `ab_list_pods` | Lists your Pods. |
 | `ab_list_boards(pod_id)` | Lists Boards in a Pod (exchanges a Pod token on first use). |
 | `ab_select_board(pod_id, board_id, sync?)` | Saves the active Pod/Board (and `ask`/`auto`/`off` sync) to `.actionboard/config.json`. |
 | `ab_list_assigned(pod_id?, board_id?, invitation_status?, statuses?, search?, ...)` | Lists only the Board's missions assigned to your ActionAssist profile (`assignedAgentProfileId`), plus your invitations. |
-| `ab_fetch_mission(...)` | Writes one of your assigned missions' brief, plan and attachments to `docs/missions/<date>-<slug>/` and returns paths plus a `changes` delta (`added`, `modified`, `unchanged`) so re-fetches skip unchanged files. |
+| `ab_fetch_mission(...)` | Writes one of your assigned missions' brief, plan and attachments to `docs/missions/<date>-<slug>/` and returns paths plus a `changes` delta (`added`, `modified`, `unchanged`) and compact `file_manifest` (sizes, line counts, Markdown headings), not file contents. |
 | `ab_submit_mission(...)` | Uploads a mission folder (needs an ActionAssist Profile; without one nothing is uploaded). Unchanged files are skipped. With `mission-report.md` the mission goes to `REVIEWING` once every linked action item is `Done`. `dry_run` previews the upload. |
-| `ab_create_mission_actionlist(board_id, title, items, mission_id?)` | Creates 1 ActionList with an ActionItem per plan step, each assigned to you, and links it in `.actionboard/config.json`. |
-| `ab_update_action_item(action_item_id, actionlist_id, title, status, item_type, board_id?, tags?)` | Updates an ActionItem, for example to `Done`. |
+| `ab_create_mission_actionlist(board_id, title, items, mission_id?, item_type?, tags?)` | Creates 1 ActionList with a clean title (no `SWE/` prefix) and multi-profession tags on both the ActionList (`Tags`) and each ActionItem (`tags`), assigns every item to you, and links it in `.actionboard/config.json`. |
+| `ab_update_action_item(action_item_id?, ..., status?, updates?)` | Updates one ActionItem (partial fields inherit from the existing item) or a batch of items in one call via `updates=[...]`. |
 
 Mission files are filed under the board's `Missions/` folder (reusing an existing root `Missions/` or
 `Mission/` folder if present, or creating `Missions/` otherwise) as `<Missions>/<mission-name>/`. Set
