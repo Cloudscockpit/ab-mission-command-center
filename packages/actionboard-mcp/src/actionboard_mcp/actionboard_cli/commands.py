@@ -1201,9 +1201,54 @@ def cmd_fetch(args, opener=None):
         date_prefix = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
 
     out_dir = args.out_dir or os.path.join("docs", "missions", "%s-%s" % (date_prefix, slug))
+
+    # Snapshot existing local files before overwriting so re-fetches report an exact delta.
+    before_files = {}
+    if os.path.isdir(out_dir):
+        for entry_name in os.listdir(out_dir):
+            full_path = os.path.join(out_dir, entry_name)
+            if os.path.isfile(full_path):
+                try:
+                    raw = open(full_path, "rb").read()
+                    before_files[entry_name] = (
+                        hashlib.sha256(raw).hexdigest(),
+                        raw.decode("utf-8", errors="replace").splitlines(),
+                    )
+                except OSError:
+                    pass
+
     written_files = materialize_fetched_mission_docs(
         out_dir, slug, selected_mission, plan_obj=selected_plan, downloaded_files=downloaded_files
     )
+
+    added_files, modified_files, unchanged_files = [], [], []
+    for rel_name in written_files:
+        fname = os.path.basename(rel_name)
+        full_path = rel_name if os.path.isabs(rel_name) else os.path.join(out_dir, fname)
+        if fname not in before_files:
+            added_files.append(fname)
+            continue
+        try:
+            raw_after = open(full_path, "rb").read()
+            after_hash = hashlib.sha256(raw_after).hexdigest()
+            prev_hash, prev_lines = before_files[fname]
+            if after_hash == prev_hash:
+                unchanged_files.append(fname)
+            else:
+                import difflib
+                after_lines = raw_after.decode("utf-8", errors="replace").splitlines()
+                sm = difflib.SequenceMatcher(None, prev_lines, after_lines)
+                lines_added = sum(j2 - j1 for tag, i1, i2, j1, j2 in sm.get_opcodes() if tag in ("insert", "replace"))
+                lines_removed = sum(i2 - i1 for tag, i1, i2, j1, j2 in sm.get_opcodes() if tag in ("delete", "replace"))
+                modified_files.append({"file": fname, "lines_added": lines_added, "lines_removed": lines_removed})
+        except OSError:
+            modified_files.append({"file": fname})
+    fetch_changes = {
+        "is_refetch": bool(before_files),
+        "added": added_files,
+        "modified": modified_files,
+        "unchanged": unchanged_files,
+    }
 
     if getattr(args, "start", False):
         try:
@@ -1254,6 +1299,7 @@ def cmd_fetch(args, opener=None):
         "status": selected_mission.get("status") or "",
         "mission_dir": os.path.abspath(out_dir),
         "files_written": written_files,
+        "changes": fetch_changes,
     }
     if getattr(args, "json", False):
         info(json.dumps(fetch_summary, indent=2))
