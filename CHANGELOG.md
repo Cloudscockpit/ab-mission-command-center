@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.6.1 — 2027-01-02
+
+### Added
+- **Seamless Multi-Region Switching (#35):** Per-region credential slots (`region_sessions`, stored
+  in OS Keychain and redacted) and per-region Pod/Board memory (`region_boards`) allow instant
+  `bd <-> us` switching via `/ab-login us` / `/ab-login bd` or `ab_login(region=...)` without
+  re-logging in when a valid session already exists for the target region.
+- Updated `/ab-login` skill and rebuilt `dist/` across Claude, Antigravity, Codex, and OpenCode.
+- Bumped `actionboard-mcp` to `0.2.1` and MCP pins to `@v1.6.1`.
+
 ## 1.6.0 — 2027-01-02
 
 ### Added
