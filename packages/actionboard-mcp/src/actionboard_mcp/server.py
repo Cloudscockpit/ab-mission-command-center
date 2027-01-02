@@ -156,8 +156,9 @@ def ab_submit_mission(
     mission_dir defaults to the newest folder under docs/missions/. Use dry_run=True to preview.
     With mission-report.md and no status, the mission goes to REVIEWING for its owner to approve, but only
     when every item of the linked ActionList is Done; otherwise pending_action_items lists the rest
-    (allow_pending_actions=True overrides). Files go to the mission's own board folder; phase applies only
-    when ACTIONBOARD_MISSIONS_FOLDER_HIERARCHY=1 files them under Missions/<mission-name>/<phase>/.
+    (allow_pending_actions=True overrides). Files go under the board's Missions/ (or existing Mission/)
+    folder as <Missions>/<mission-name>/<phase>/ by default; set ACTIONBOARD_MISSIONS_FOLDER_HIERARCHY=0
+    to file them directly in the mission's own board folder instead.
     """
     return core.submit_mission(mission_dir=mission_dir, pod_id=pod_id, board_id=board_id, mission_id=mission_id,
                                invitation_id=invitation_id, status=status, dry_run=dry_run, keep_old=keep_old,

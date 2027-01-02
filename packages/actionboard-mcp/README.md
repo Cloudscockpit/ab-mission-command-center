@@ -23,8 +23,10 @@ The backend lives in `actionboard_mcp/actionboard_cli/`. It handles browser sign
 | `ab_create_mission_actionlist(board_id, title, items, mission_id?)` | Creates 1 ActionList with an ActionItem per plan step, each assigned to you, and links it in `.actionboard/config.json`. |
 | `ab_update_action_item(action_item_id, actionlist_id, title, status, item_type, board_id?, tags?)` | Updates an ActionItem, for example to `Done`. |
 
-Mission files go to the mission's own board folder. Set `ACTIONBOARD_MISSIONS_FOLDER_HIERARCHY=1` in
-the server's environment to file them under `Missions/<mission-name>/` instead (`phase` applies only then).
+Mission files are filed under the board's `Missions/` folder (reusing an existing root `Missions/` or
+`Mission/` folder if present, or creating `Missions/` otherwise) as `<Missions>/<mission-name>/`. Set
+`ACTIONBOARD_MISSIONS_FOLDER_HIERARCHY=0` in the server's environment to file them directly in the
+mission's own board folder instead.
 
 Built-in MCP prompts (`@mcp.prompt()`): `research-mission` (read-only deep recon with an ask-before-research gate) and `plan-mission` (5-step plan + go/no-go gate), available in any MCP client without installing the full plugin.
 
