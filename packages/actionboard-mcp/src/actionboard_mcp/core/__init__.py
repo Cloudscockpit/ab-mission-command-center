@@ -260,40 +260,72 @@ def _resolve_region(region):
         raise ActionBoardError(str(exc)) from None
 
 
+_REGION_BOARD_FIELDS = ("pod_id", "pod_name", "pod_bucket", "pod_region", "board_id", "board_name")
+
+
+def _switch_config_region(cfg, from_region, to_region):
+    """Save `from_region`'s Pod/Board binding in cfg['region_boards'] and restore `to_region`'s if present."""
+    boards = cfg.get("region_boards")
+    if not isinstance(boards, dict):
+        boards = {}
+        cfg["region_boards"] = boards
+    if from_region and from_region != to_region:
+        snap = {k: cfg[k] for k in _REGION_BOARD_FIELDS if cfg.get(k)}
+        if snap:
+            boards[from_region] = snap
+    for k in _REGION_BOARD_FIELDS:
+        cfg.pop(k, None)
+    saved = boards.get(to_region)
+    if isinstance(saved, dict):
+        for k in _REGION_BOARD_FIELDS:
+            if saved.get(k):
+                cfg[k] = saved[k]
+    cfg["region"] = to_region
+
+
 def login(provider=None, timeout=300, region=None, on_progress=None):
-    """Browser sign-in; blocks until the user finishes in the browser or `timeout` seconds pass."""
+    """Browser sign-in; blocks until the user finishes in the browser or `timeout` seconds pass.
+
+    When switching regions via `region=...` (and `provider` is omitted), reuses any valid stored
+    session for the target region without opening the browser again.
+    """
     _choice(provider, PROVIDERS, "provider")
     norm_region = _resolve_region(region)
     progress = on_progress or (lambda cur, tot=None, msg="": None)
-    progress(0, 1, "Waiting for browser sign-in...")
 
     def do_login():
         settings = _settings()
+        switched_reused = False
         if norm_region:
             prev_region = settings["region"]
             cfg = settings["cfg"]
-            cfg["region"] = norm_region
             if prev_region != norm_region:
-                # Clear Pod/Board bindings and stale tokens from the previous region.
-                for k in ("pod_id", "pod_name", "pod_bucket", "pod_region", "board_id", "board_name"):
-                    cfg.pop(k, None)
+                _switch_config_region(cfg, prev_region, norm_region)
                 creds = settings["creds"]
-                for k in ("access_token", "id_token", "refresh_token", "pod_tokens"):
-                    creds.pop(k, None)
-                creds["region"] = norm_region
+                has_saved = auth.switch_region_session(creds, prev_region, norm_region)
                 common.save_credentials(settings["cred_file"], creds)
-            common.save_config_json(settings["config_file"], cfg)
-            settings = _settings()
-        auth.login_with_browser(settings, provider=provider, timeout=timeout)
-        # Persist the region on the saved credentials too so global CLI calls reuse it.
+                common.save_config_json(settings["config_file"], cfg)
+                settings = _settings()
+                if has_saved and provider is None and auth.token_is_valid(settings["creds"].get("access_token")):
+                    switched_reused = True
+                    progress(1, 1, "Switched to %s region (reused saved session)" % norm_region)
+                    return
+            else:
+                cfg["region"] = norm_region
+                common.save_config_json(settings["config_file"], cfg)
+                settings = _settings()
+        if not switched_reused:
+            progress(0, 1, "Waiting for browser sign-in...")
+            auth.login_with_browser(settings, provider=provider, timeout=timeout)
+        # Persist the region and snapshot its session so future region switches need no re-login.
         latest = _settings()
-        if latest["creds"].get("region") != latest["region"]:
-            latest["creds"]["region"] = latest["region"]
-            common.save_credentials(latest["cred_file"], latest["creds"])
+        latest["creds"]["region"] = latest["region"]
+        auth.save_region_session(latest["creds"], latest["region"])
+        common.save_credentials(latest["cred_file"], latest["creds"])
 
     run(do_login)
     status = auth_status()
-    progress(1, 1, "Signed in to ActionBoard")
+    progress(1, 1, "Signed in to ActionBoard (%s)" % status.get("region", "bd"))
     return status
 
 

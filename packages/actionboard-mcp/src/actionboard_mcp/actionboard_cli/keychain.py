@@ -26,6 +26,7 @@ SECRET_KEYS = (
     "id_token",
     "refresh_token",
     "pod_tokens",
+    "region_sessions",
     "appsync_api_key",
     "aws_secret_access_key",
     "aws_session_token",
