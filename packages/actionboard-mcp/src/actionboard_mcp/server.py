@@ -30,6 +30,7 @@ SortField = Literal["CREATED_AT", "START_DATE", "END_DATE", "TITLE", "STATUS"]
 ActionStatus = Literal["Active", "New", "In_Progress", "Done", "Todo"]
 ActionType = Literal["SWE", "Robotics", "Product Manager", "NGO", "Legal", "Marketing", "Operations", "Sales", "HR",
                      "Finance", "Admin", "Support", "Other"]
+Region = Literal["bd", "us", "asia", "usa"]
 
 
 def _tool(fn):
@@ -52,12 +53,17 @@ def ab_auth_status() -> dict:
 
 
 @_tool
-def ab_login(provider: Optional[Literal["Google", "LinkedIn"]] = None) -> dict:
+def ab_login(
+    provider: Optional[Literal["Google", "LinkedIn"]] = None,
+    region: Optional[Region] = None,
+) -> dict:
     """Sign in through the ActionBoard page in the user's browser and store tokens in the OS keychain.
 
-    Blocks until the user finishes signing in (up to 5 minutes). Never ask the user for a password.
+    Pass region="us" (or "usa") for US/Europe (us-east-1, actionboard.ai) or region="bd" (or "asia")
+    for Bangladesh/Asia-Pacific (ap-southeast-1, actionboard.com.bd). Blocks until sign-in finishes
+    (up to 5 minutes). Never ask the user for a password.
     """
-    return core.login(provider=provider)
+    return core.login(provider=provider, region=region)
 
 
 @_tool
@@ -73,9 +79,14 @@ def ab_list_boards(pod_id: str) -> dict:
 
 
 @_tool
-def ab_select_board(pod_id: str, board_id: str, sync: Optional[Literal["ask", "auto", "off"]] = None) -> dict:
-    """Save the active Pod and Board (and optional mission sync mode) to .actionboard/config.json."""
-    return core.select_board(pod_id, board_id, sync=sync)
+def ab_select_board(
+    pod_id: str,
+    board_id: str,
+    sync: Optional[Literal["ask", "auto", "off"]] = None,
+    region: Optional[Region] = None,
+) -> dict:
+    """Save the active Pod, Board, optional mission sync mode, and optional region (bd/us) to .actionboard/config.json."""
+    return core.select_board(pod_id, board_id, sync=sync, region=region)
 
 
 @_tool

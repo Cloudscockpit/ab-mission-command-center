@@ -75,6 +75,7 @@ def auth_status():
     return redact({
         "logged_in": s["logged_in"],
         "session": s["session"],
+        "region": s["region"],
         "access_token_expires_in": s["access_token_expires_in"],
         "renewal_error": s["renewal_error"] or None,
         "email": s["email"] or None,
@@ -89,10 +90,45 @@ def auth_status():
     })
 
 
-def login(provider=None, timeout=300):
+def _resolve_region(region):
+    if region is None:
+        return None
+    try:
+        return common.normalize_region(region)
+    except ValueError as exc:
+        raise ActionBoardError(str(exc)) from None
+
+
+def login(provider=None, timeout=300, region=None):
     """Browser sign-in; blocks until the user finishes in the browser or `timeout` seconds pass."""
     _choice(provider, PROVIDERS, "provider")
-    run(lambda: auth.login_with_browser(_settings(), provider=provider, timeout=timeout))
+    norm_region = _resolve_region(region)
+
+    def do_login():
+        settings = _settings()
+        if norm_region:
+            prev_region = settings["region"]
+            cfg = settings["cfg"]
+            cfg["region"] = norm_region
+            if prev_region != norm_region:
+                # Clear Pod/Board bindings and stale tokens from the previous region.
+                for k in ("pod_id", "pod_name", "pod_bucket", "pod_region", "board_id", "board_name"):
+                    cfg.pop(k, None)
+                creds = settings["creds"]
+                for k in ("access_token", "id_token", "refresh_token", "pod_tokens"):
+                    creds.pop(k, None)
+                creds["region"] = norm_region
+                common.save_credentials(settings["cred_file"], creds)
+            common.save_config_json(settings["config_file"], cfg)
+            settings = _settings()
+        auth.login_with_browser(settings, provider=provider, timeout=timeout)
+        # Persist the region on the saved credentials too so global CLI calls reuse it.
+        latest = _settings()
+        if latest["creds"].get("region") != latest["region"]:
+            latest["creds"]["region"] = latest["region"]
+            common.save_credentials(latest["cred_file"], latest["creds"])
+
+    run(do_login)
     return auth_status()
 
 
@@ -111,24 +147,30 @@ def list_boards(pod_id=None):
     return redact({"boards": [_pick(b, "boardId", "name", "boardType", "boardStatus") for b in boards or []]})
 
 
-def select_board(pod_id, board_id, sync=None):
+def select_board(pod_id, board_id, sync=None, region=None):
     _choice(sync, SYNC_MODES, "sync")
+    norm_region = _resolve_region(region)
     _project_root()
 
     def select():
         settings = _settings()
+        if norm_region and settings["cfg"].get("region") != norm_region:
+            settings["cfg"]["region"] = norm_region
+            common.save_config_json(settings["config_file"], settings["cfg"])
+            settings = _settings()
         pod, board, _ = commands.select_pod_and_board(settings, pod_arg=pod_id, board_arg=board_id, interactive=False)
         if sync:
             settings["cfg"]["mission_sync"] = sync
             common.save_config_json(settings["config_file"], settings["cfg"])
-        return pod, board, settings["cfg"]
+        return pod, board, settings["cfg"], settings["region"]
 
-    _, (pod, board, cfg), _ = run(select)
+    _, (pod, board, cfg, active_region), _ = run(select)
     return redact({
         "pod_id": pod["podId"],
         "pod_name": pod.get("podName") or None,
         "board_id": board["boardId"],
         "board_name": board.get("name") or None,
+        "region": active_region,
         "sync_mode": cfg.get("mission_sync") if cfg.get("mission_sync") in SYNC_MODES else "ask",
         "config_file": os.path.abspath(CONFIG_PATH),
     })

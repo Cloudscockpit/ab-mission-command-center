@@ -35,11 +35,66 @@ DEFAULT_OAUTH_CALLBACK_URL = "https://zpcrz6q2a3o6uv6oac4b76lzvi0yumdl.lambda-ur
 DEFAULT_CLI_LOGIN_URL = "https://mission-command-center-login.vercel.app"
 
 
+# Regional deployments matching ab-mobile (`AppRegion.asia` = bd, `AppRegion.usa` = us).
+DEFAULT_REGION = "bd"
+
+
+REGIONS = {
+    "bd": {
+        "key": "bd",
+        "label": "Bangladesh & Asia-Pacific",
+        "aws_region": DEFAULT_S3_REGION,
+        "edge_proxy_url": DEFAULT_EDGE_PROXY_URL,
+        "cognito_domain": DEFAULT_COGNITO_DOMAIN,
+        "cognito_client_id": DEFAULT_COGNITO_CLIENT_ID,
+        "oauth_callback_url": DEFAULT_OAUTH_CALLBACK_URL,
+        "site": "https://actionboard.com.bd",
+        "cli_login_url": DEFAULT_CLI_LOGIN_URL,
+    },
+    "us": {
+        "key": "us",
+        "label": "United States & Europe",
+        "aws_region": "us-east-1",
+        "edge_proxy_url": "https://actionboard-edge-proxy-us.ab-mobile.workers.dev",
+        "cognito_domain": "https://absaas-prod.auth.us-east-1.amazoncognito.com/",
+        "cognito_client_id": "6vruekd0u6ei8b97ifcdc12v1d",
+        "oauth_callback_url": "https://lu47jeupprihxuv2dznvbehewa0ynqib.lambda-url.us-east-1.on.aws/",
+        "site": "https://actionboard.ai",
+        "cli_login_url": "",
+    },
+}
+
+
+REGION_ALIASES = {
+    "bd": "bd", "asia": "bd", "bangladesh": "bd", "ap-southeast-1": "bd",
+    "us": "us", "usa": "us", "united-states": "us", "us-east-1": "us",
+}
+
+
+def normalize_region(raw, default=None):
+    """Normalize a region name/alias (bd/asia/ap-southeast-1 or us/usa/us-east-1) to 'bd' or 'us'."""
+    if raw is None or not str(raw).strip():
+        return default
+    key = str(raw).strip().lower().replace("_", "-").replace(" ", "-")
+    if key in REGION_ALIASES:
+        return REGION_ALIASES[key]
+    raise ValueError("unknown region %r; choose one of: bd (asia), us (usa)" % (raw,))
+
+
+def suggest_region_from_timezone(offset_hours=None):
+    """Match ab-mobile AppRegion.suggestFromDevice: UTC+3..+14 -> bd, Americas/Europe -> us."""
+    if offset_hours is None:
+        import datetime
+        offset = datetime.datetime.now().astimezone().utcoffset()
+        offset_hours = (offset.total_seconds() / 3600.0) if offset is not None else 0.0
+    return "bd" if offset_hours >= 3 else "us"
+
+
 # Regional ActionBoard sites that host account sign-up. `plugin_login` is True once accounts created on that
 # site can sign in to the plugin (they share its Cognito pool); the sign-up URL is always site + signup_path.
 SIGNUP_REGIONS = {
     "bd": {"label": "Bangladesh", "site": "https://actionboard.com.bd", "signup_path": "/auth/signup", "plugin_login": True},
-    "us": {"label": "United States", "site": "https://actionboard.ai", "signup_path": "/auth/signup", "plugin_login": False},
+    "us": {"label": "United States", "site": "https://actionboard.ai", "signup_path": "/auth/signup", "plugin_login": True},
 }
 
 
