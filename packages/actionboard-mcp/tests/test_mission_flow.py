@@ -167,9 +167,51 @@ def test_submit_still_hard_blocks_when_only_the_pod_profile_is_known(logged_in, 
     assert logged_in.s3_puts == [] and board_writes(logged_in) == []
 
 
-# --------------------------------------------------------------------------- 3c: Missions/ tree opt-in
+# --------------------------------------------------------------------------- 3c: Missions/ tree default & opt-out
 
-def test_missions_folder_hierarchy_is_off_by_default(logged_in, mission_dir):
+def test_missions_folder_hierarchy_is_on_by_default(logged_in, mission_dir):
+    select()
+    result = data(call("ab_submit_mission", mission_dir=mission_dir))
+    assert len(result["uploaded_files"]) == 5
+    names = [(f["folderName"], f.get("parentFolderId")) for f in logged_in.folders]
+    assert names[0] == ("Missions", None)
+    assert names[1] == ("CLI Mission Upload", logged_in.folders[0]["id"])
+    assert queries_named(logged_in, "assistprofile_submitReports") == []
+
+
+@pytest.mark.parametrize("root_name", ["Missions", "missions", "Mission", "mission"])
+def test_missions_folder_hierarchy_reuses_existing_missions_or_mission_folder(logged_in, mission_dir, root_name):
+    logged_in.folders.append({
+        "id": "existing-root-1",
+        "boardId": "board-eng-42",
+        "folderName": root_name,
+        "parentFolderId": None,
+    })
+    select()
+    data(call("ab_submit_mission", mission_dir=mission_dir))
+    created = [c["variables"]["input"] for c in queries_named(logged_in, "filemanager_createFolder")]
+    assert len(created) == 1
+    assert created[0]["folderName"] == "CLI Mission Upload"
+    assert created[0]["parentFolderId"] == "existing-root-1"
+
+
+def test_multiple_missions_share_single_missions_root_folder(logged_in, mission_dir):
+    select()
+    data(call("ab_submit_mission", mission_dir=mission_dir))
+    second_dir = Path("docs/missions/2026-11-14-second-mission")
+    second_dir.mkdir(parents=True)
+    (second_dir / "mission-brief.md").write_text("# Mission Brief — Second Mission\n\nDetails.\n", encoding="utf-8")
+    (second_dir / "mission-report.md").write_text("# Mission Report — Second Mission\n\nDone.\n", encoding="utf-8")
+    data(call("ab_submit_mission", mission_dir=str(second_dir)))
+    root_folders = [f for f in logged_in.folders if not f.get("parentFolderId")]
+    assert len(root_folders) == 1
+    assert root_folders[0]["folderName"] == "Missions"
+    child_folders = [f for f in logged_in.folders if f.get("parentFolderId") == root_folders[0]["id"]]
+    assert {f["folderName"] for f in child_folders} == {"CLI Mission Upload", "Second Mission"}
+
+
+def test_missions_folder_hierarchy_can_be_disabled(logged_in, mission_dir, monkeypatch):
+    monkeypatch.setenv("ACTIONBOARD_MISSIONS_FOLDER_HIERARCHY", "0")
     select()
     result = data(call("ab_submit_mission", mission_dir=mission_dir))
     assert len(result["uploaded_files"]) == 5
@@ -181,16 +223,7 @@ def test_missions_folder_hierarchy_is_off_by_default(logged_in, mission_dir):
     assert all("subfolders" not in r and "relPath" not in r for r in reports)
 
 
-def test_missions_folder_hierarchy_when_enabled(logged_in, mission_dir, monkeypatch):
-    monkeypatch.setenv("ACTIONBOARD_MISSIONS_FOLDER_HIERARCHY", "1")
-    select()
-    data(call("ab_submit_mission", mission_dir=mission_dir))
-    names = [(f["folderName"], f.get("parentFolderId")) for f in logged_in.folders]
-    assert names[0] == ("Missions", None)
-    assert queries_named(logged_in, "assistprofile_submitReports") == []
-
-
-def test_dry_run_reports_no_missions_folder_by_default(transport, mission_dir):
+def test_dry_run_makes_no_graphql_calls(transport, mission_dir):
     assert data(call("ab_submit_mission", mission_dir=mission_dir, dry_run=True))["dry_run"] is True
     assert transport.graphql_calls == []
 

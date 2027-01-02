@@ -128,8 +128,26 @@ class FolderPagingTests(unittest.TestCase):
         with patch.object(api, "graphql_request", FakeGraphQL(handler)):
             info = commands.ensure_board_folder_hierarchy(SETTINGS, "tok", "board-1", "mission-1", "Quarterly Review")
         self.assertEqual(info["missions_folder_id"], "missions-root")
+        self.assertEqual(info["missions_folder_name"], "Missions")
         self.assertNotIn("Missions", created)  # the existing root on page 2 was found, not duplicated
         self.assertEqual(created, ["Quarterly Review"])
+
+    def test_submit_reuses_a_singular_mission_folder_case_insensitively(self):
+        folders, page_handler = folder_pages(150)
+        folders[140] = {"id": "mission-root", "boardId": "board-1", "folderName": "mission", "parentFolderId": None}
+        created = []
+
+        def handler(query, variables):
+            if "filemanager_createFolder" in query:
+                created.append((variables["input"]["folderName"], variables["input"].get("parentFolderId")))
+                return {"filemanager_createFolder": {"success": True, "data": {"id": "new-%d" % len(created)}}}
+            return page_handler(query, variables)
+
+        with patch.object(api, "graphql_request", FakeGraphQL(handler)):
+            info = commands.ensure_board_folder_hierarchy(SETTINGS, "tok", "board-1", "mission-1", "Quarterly Review")
+        self.assertEqual(info["missions_folder_id"], "mission-root")
+        self.assertEqual(info["missions_folder_name"], "mission")
+        self.assertEqual(created, [("Quarterly Review", "mission-root")])
 
 
 class SessionRenewalTests(unittest.TestCase):

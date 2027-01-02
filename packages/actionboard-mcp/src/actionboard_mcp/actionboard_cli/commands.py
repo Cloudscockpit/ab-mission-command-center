@@ -39,8 +39,11 @@ PROFILE_REQUIRED_MESSAGE = (
 
 
 def missions_folder_hierarchy_enabled():
-    """The Missions/<mission-name>/ folder tree (PR #12) is opt-in; by default files go to the mission's own folder."""
-    return os.environ.get(MISSIONS_FOLDER_HIERARCHY_ENV, "").strip().lower() in ("1", "true", "yes", "on")
+    """Place missions under Missions/ (or existing Mission/) by default; opt out with 0/false/no/off."""
+    raw = os.environ.get(MISSIONS_FOLDER_HIERARCHY_ENV, "").strip().lower()
+    if not raw:
+        return True
+    return raw not in ("0", "false", "no", "off")
 
 
 def require_my_profile_id(settings, interactive=False, opener=None):
@@ -251,13 +254,17 @@ def ensure_board_folder_hierarchy(settings, pod_id_token, board_id, mission_id, 
         fail("could not list the board's folders: %s" % exc)
 
     folder_index = {}
+    folder_names = {}
     for f in folders:
         fid = f.get("id")
         fname = (f.get("folderName") or "").strip()
         if not fid or not fname:
             continue
         parent_id = f.get("parentFolderId") or None
-        folder_index.setdefault((parent_id, fname.lower()), fid)
+        key = (parent_id, fname.lower())
+        if key not in folder_index:
+            folder_index[key] = fid
+            folder_names[fid] = fname
 
     def get_or_create_folder(parent_id, folder_name, tags, meta):
         key = (parent_id or None, folder_name.strip().lower())
@@ -286,14 +293,23 @@ def ensure_board_folder_hierarchy(settings, pod_id_token, board_id, mission_id, 
         if not new_id:
             fail("could not create folder %r on board %s" % (folder_name, board_id))
         folder_index[key] = new_id
+        folder_names[new_id] = folder_name
         return new_id
 
-    missions_root_id = get_or_create_folder(
-        None,
-        "Missions",
-        ["missions"],
-        {"type": "missions_root"},
-    )
+    # Reuse an existing root-level Missions/ or Mission/ folder (case-insensitive);
+    # otherwise create Missions/ so mission folders never clutter the File Manager root.
+    existing_root_id = folder_index.get((None, "missions")) or folder_index.get((None, "mission"))
+    if existing_root_id:
+        missions_root_id = existing_root_id
+        missions_root_name = folder_names.get(existing_root_id) or "Missions"
+    else:
+        missions_root_name = "Missions"
+        missions_root_id = get_or_create_folder(
+            None,
+            missions_root_name,
+            ["missions"],
+            {"type": "missions_root"},
+        )
 
     mission_folder_name = short_mission_folder_name(mission_title, fallback_id=mission_id)
     mission_folder_id = get_or_create_folder(
@@ -326,6 +342,7 @@ def ensure_board_folder_hierarchy(settings, pod_id_token, board_id, mission_id, 
 
     return {
         "missions_folder_id": missions_root_id,
+        "missions_folder_name": missions_root_name,
         "mission_folder_id": mission_folder_id,
         "mission_folder_name": mission_folder_name,
         "folder_map": folder_map,
@@ -384,14 +401,6 @@ def register_mission_files_in_filemanager(
         if f_env.get("success") and f_env.get("data"):
             created.append(f_env["data"])
     return created, folder_info
-
-
-def fallback_upload_via_filemanager(settings, pod_id_token, board_id, mission_id, mission_title, uploaded_reports, opener=None):
-    """Register mission files in Board File Manager under Missions/<short-mission-name>/..."""
-    created, _folder_info = register_mission_files_in_filemanager(
-        settings, pod_id_token, board_id, mission_id, mission_title, uploaded_reports, opener=opener
-    )
-    return created
 
 
 def cmd_configure(args):
@@ -1849,8 +1858,8 @@ def cmd_submit(args, opener=None):
                 )
                 registered_on_mission = True
                 info(
-                    "Registered %d file(s) in Board File Manager under Missions/%s."
-                    % (len(uploaded_files), folder_info["mission_folder_name"])
+                    "Registered %d file(s) in Board File Manager under %s/%s."
+                    % (len(uploaded_files), folder_info.get("missions_folder_name") or "Missions", folder_info["mission_folder_name"])
                 )
             except RuntimeError as exc:
                 fail("failed to register mission files in Board File Manager: %s" % exc)
@@ -1928,7 +1937,8 @@ def cmd_submit(args, opener=None):
         info("  Mission ID   : %s (%s)" % (mission_id, title))
         info("  Plan ID      : %s" % (plan_id or "none"))
         if result_summary["mission_folder_name"]:
-            info("  Folder       : Missions/%s" % result_summary["mission_folder_name"])
+            root_label = (folder_info or {}).get("missions_folder_name") or "Missions"
+            info("  Folder       : %s/%s" % (root_label, result_summary["mission_folder_name"]))
         else:
             info("  Folder       : the mission's own board folder")
         info("  Files        : %s" % (", ".join(result_summary["files_submitted"]) or "none"))
