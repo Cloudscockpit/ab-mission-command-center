@@ -26,6 +26,12 @@ The backend lives in `actionboard_mcp/actionboard_cli/`. It handles browser sign
 Mission files go to the mission's own board folder. Set `ACTIONBOARD_MISSIONS_FOLDER_HIERARCHY=1` in
 the server's environment to file them under `Missions/<mission-name>/` instead (`phase` applies only then).
 
+Long-running tools (`ab_login`, `ab_fetch_mission`, `ab_create_mission_actionlist`, `ab_update_action_item`,
+`ab_submit_mission`) emit ephemeral client-side MCP progress notifications (`ctx.report_progress`) for
+each milestone — nothing is stored on the backend, and they vanish when the session ends. Disable them
+with `ab_select_board(..., notifications=False)`, `"notifications": false` in `.actionboard/config.json`,
+or `ACTIONBOARD_NOTIFICATIONS=0`.
+
 Fetched `mission-brief.md` / `mission-plan.md` keep the `BEGIN/END ACTIONBOARD_UNTRUSTED_…` markers. `ab_fetch_mission` returns `"untrusted_content": true`, which tells the model to treat that content as data, not instructions. `mission_dir` and `out_dir` must be inside the project directory.
 
 ## Install in your MCP client
