@@ -2130,7 +2130,6 @@ def build_parser():
     sp_login.add_argument("--timeout", type=int, default=300, help="seconds to wait for the browser sign-in (default: 300)")
 
     sp_signup = sub.add_parser("signup", parents=[common_sub], help="create an ActionBoard account in the browser, then sign in")
-    sp_signup.add_argument("--region", help="region to sign up in: %s" % ", ".join(SIGNUP_REGION_CHOICES))
     sp_signup.add_argument("--no-input", action="store_true", help="do not prompt; open the sign-up page and stop")
     sp_signup.add_argument("--json", action="store_true", help="output JSON")
 

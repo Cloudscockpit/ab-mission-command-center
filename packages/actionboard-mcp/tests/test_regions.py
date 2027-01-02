@@ -71,7 +71,7 @@ def test_ab_login_switching_region_persists_us_and_clears_stale_bd_board(logged_
     res = data(call("ab_login", region="us"))
     assert res["logged_in"] is True
     assert res["region"] == "us"
-    assert res["active_board_id"] is None
+    assert "active_board_id" not in res
     cfg = json.loads(Path(".actionboard/config.json").read_text())
     assert cfg["region"] == "us"
     assert "board_id" not in cfg

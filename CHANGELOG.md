@@ -1,5 +1,38 @@
 # Changelog
 
+## 1.6.0 — 2027-01-02
+
+### Added
+- **US & BD Region Routing (#33):** `actionboard-mcp` and `ab`/`actionboard-cli` now support both
+  **`us` / `usa`** (`us-east-1`, `actionboard.ai`, US edge proxy & Cognito) and **`bd` / `asia`**
+  (`ap-southeast-1`, `actionboard.com.bd`, default) via `ab_login(region=...)`, `ab login --region`,
+  `ACTIONBOARD_REGION`, or `.actionboard/config.json`. Switching regions automatically clears stale
+  Pod/Board bindings and tokens from the previous region.
+- **MCP Token Savers (#30):**
+  - Batch & partial updates on `ab_update_action_item` (`updates=[...]`, omitted fields inherit from
+    the existing item/config).
+  - Compact responses omitting `None` keys across MCP tools.
+  - One-call session bootstrap via `ab_auth_status(include_assigned=True)` (`ab status --assigned`).
+  - Compact `file_manifest` (sizes, line counts, Markdown headings) on `ab_fetch_mission`.
+- **Clean ActionList Titles & Multi-Profession Tags (#30):** ActionList titles stay clean without
+  `SWE/` prefixes; category and multi-profession tags (tech and non-tech domains) are saved on both
+  the ActionList (`Tags`) and every ActionItem (`tags`).
+- **Ephemeral Client-Side MCP Progress Notifications (#31):** `ctx.report_progress` emits live,
+  redacted, throttled milestone updates for `ab_login`, `ab_fetch_mission`,
+  `ab_create_mission_actionlist`, `ab_update_action_item`, and `ab_submit_mission` — zero backend
+  storage, vanishes on session/terminal close, toggleable via `ab_select_board(..., notifications=False)`
+  or `ACTIONBOARD_NOTIFICATIONS=0`.
+- **Delta-Aware `ab_fetch_mission` & Native MCP Prompts (#32):** `ab_fetch_mission` reports
+  `changes: {is_refetch, added, modified, unchanged}` so re-fetches skip unchanged files; added
+  `@mcp.prompt()` `research-mission` (with ask-before-research gate) and `plan-mission`.
+
+### Changed
+- **Missions/ Folder Default (#29):** Submitted missions now file under the board's `Missions/`
+  (or existing `Mission/`, case-insensitive) folder by default instead of cluttering the File Manager
+  root (`ACTIONBOARD_MISSIONS_FOLDER_HIERARCHY=0` opts out). Removed dead helper
+  `fallback_upload_via_filemanager`.
+- The MCP and `actionboard-cli` pins move to `@v1.6.0`.
+
 ## 1.5.0 — 2026-12-27
 
 This release includes the Claude Cowork work that was prepared as 1.4.3 (#26). 1.4.3 was never
