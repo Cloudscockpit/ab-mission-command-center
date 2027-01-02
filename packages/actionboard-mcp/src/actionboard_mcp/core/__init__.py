@@ -7,6 +7,7 @@ login is needed); nothing calls sys.exit() or writes to stdout.
 import argparse
 import datetime
 import os
+import re
 
 from ..actionboard_cli import auth, commands, common, documents, pod_services
 from ..actionboard_cli.operations import MISSION_FILTER_STATUSES, MISSION_STATUSES, SYNC_MODES
@@ -23,6 +24,114 @@ STATUSES = MISSION_STATUSES
 ACTION_STATUSES = ("Active", "New", "In_Progress", "Done", "Todo")
 ACTION_TYPES = ("SWE", "Robotics", "Product Manager", "NGO", "Legal", "Marketing", "Operations", "Sales", "HR",
                 "Finance", "Admin", "Support", "Other")
+# Profession & discipline tag rules (word-boundary keyword -> tag) across engineering and non-engineering domains.
+_PROFESSION_TAG_RULES = (
+    # Software Engineering, Data & AI
+    ("ui", r"\b(?:ui|button|modal|dialog|drawer|sidebar|navbar|layout|css|tailwind|styled|component|screen|theme|floatable|floating)\b"),
+    ("ux", r"\b(?:ux|usability|wireframe|prototype|user flow|onboarding flow|interaction)\b"),
+    ("frontend", r"\b(?:frontend|front-end|react|vue|svelte|angular|nextjs|next\.js|html|dom|browser)\b"),
+    ("backend", r"\b(?:backend|back-end|server|microservice|graphql|rest|endpoint|webhook|worker|lambda)\b"),
+    ("mobile", r"\b(?:mobile|react native|expo|flutter|swiftui|kotlin|app store|play store)\b"),
+    ("ios", r"\b(?:ios|iphone|ipad|xcode|testflight|swift)\b"),
+    ("android", r"\b(?:android|apk|aab|gradle|jetpack)\b"),
+    ("api", r"\b(?:api|graphql|rest|grpc|openapi|swagger|webhook|sdk)\b"),
+    ("database", r"\b(?:database|db|sql|postgres|postgresql|mysql|sqlite|dynamodb|mongodb|redis|migration|schema)\b"),
+    ("devops", r"\b(?:devops|ci/cd|cicd|github actions|docker|kubernetes|k8s|terraform|cdk|deploy|deployment|pipeline|infra|infrastructure)\b"),
+    ("cloud", r"\b(?:aws|gcp|azure|cloudflare|s3|ec2|cloudfront|cognito|appsync|serverless)\b"),
+    ("security", r"\b(?:security|auth|oauth|jwt|rbac|iam|csrf|xss|encryption|kms|audit|vulnerability|pen-?test|sandbox)\b"),
+    ("qa", r"\b(?:qa|quality assurance|test|tests|testing|pytest|unittest|e2e|playwright|cypress|regression|bug)\b"),
+    ("performance", r"\b(?:performance|latency|benchmark|profiling|cache|caching|optimize|optimization|token)\b"),
+    ("ai", r"\b(?:ai|artificial intelligence|genai|agent|agents|agentic|prompt|llm|openai|claude|gemini)\b"),
+    ("ml", r"\b(?:ml|machine learning|model training|fine-?tun|inference|pytorch|tensorflow|scikit)\b"),
+    ("rag", r"\b(?:rag|retrieval|embedding|embeddings|chunking|rerank)\b"),
+    ("vectordb", r"\b(?:vectordb|vector db|vector database|pinecone|weaviate|qdrant|milvus|pgvector|faiss)\b"),
+    ("mcp", r"\b(?:mcp|model context protocol|mcp server)\b"),
+    ("tools", r"\b(?:tool|tools|cli|plugin|extension|integration|script)\b"),
+    ("skills", r"\b(?:skill|skills|workflow|playbook|runbook)\b"),
+    ("data", r"\b(?:data pipeline|etl|warehouse|analytics|bi|dashboard|metrics|reporting|bigquery|snowflake)\b"),
+    ("robotics", r"\b(?:robotics|robot|ros|firmware|embedded|sensor|actuator|hardware|iot)\b"),
+    # Product & Design
+    ("product", r"\b(?:product|roadmap|prd|spec|backlog|prioritiz|release|milestone|feature)\b"),
+    ("design", r"\b(?:design|figma|brand|typography|icon|illustration|visual|palette)\b"),
+    ("research", r"\b(?:research|interview|survey|discovery|study|benchmark|competitive analysis)\b"),
+    # Sales, Marketing & Growth
+    ("sales", r"\b(?:sales|deal|pipeline|lead|prospect|demo|quota|outreach|crm|salesforce|hubspot|vendor|partner)\b"),
+    ("marketing", r"\b(?:marketing|campaign|seo|sem|ads|newsletter|social media|content|copywriting|launch|branding|pr)\b"),
+    ("growth", r"\b(?:growth|conversion|funnel|retention|churn|acquisition|activation|pricing)\b"),
+    # Finance & Accounting
+    ("finance", r"\b(?:finance|financial|budget|forecast|revenue|p&l|cashflow|investor|valuation|fundraising)\b"),
+    ("accounting", r"\b(?:accounting|invoice|invoicing|billing|payroll|tax|ledger|reconcil|expense|procurement)\b"),
+    # Legal & Compliance
+    ("legal", r"\b(?:legal|contract|nda|msa|tos|terms of service|ip|patent|trademark|litigation|counsel)\b"),
+    ("compliance", r"\b(?:compliance|gdpr|hipaa|soc2|soc 2|iso 27001|privacy|regulatory|policy|governance|risk)\b"),
+    # HR & People
+    ("hr", r"\b(?:hr|human resources|hiring|recruit|recruiting|interview|candidate|onboarding|offboarding|payroll|benefits|compensation|training)\b"),
+    # Operations, Supply Chain & Support
+    ("operations", r"\b(?:operations|ops|logistics|supply chain|inventory|warehouse|shipping|procurement|manufacturing|facilities|sop)\b"),
+    ("support", r"\b(?:support|customer success|ticket|helpdesk|sla|escalation|incident|documentation|kb|knowledge base)\b"),
+    # Healthcare, Education, NGO & Other Professions
+    ("healthcare", r"\b(?:healthcare|clinical|medical|patient|hospital|pharma|biotech|diagnostics|telehealth)\b"),
+    ("education", r"\b(?:education|curriculum|course|student|teaching|training|syllabus|workshop|academic)\b"),
+    ("ngo", r"\b(?:ngo|nonprofit|non-profit|grant|donor|charity|advocacy|community|impact|sustainability)\b"),
+    ("media", r"\b(?:video|audio|podcast|editorial|journalism|publishing|photography|production)\b"),
+    ("real-estate", r"\b(?:real estate|property|lease|tenant|mortgage|construction|architecture)\b"),
+    ("consulting", r"\b(?:consulting|advisory|client engagement|deliverable|proposal|rfp|audit)\b"),
+)
+_KNOWN_PREFIXES = {t.lower(): t.lower().replace(" ", "-") for t in ACTION_TYPES if t != "Other"}
+_KNOWN_PREFIXES.update({
+    "qa": "qa", "ui": "ui", "ux": "ux", "ai": "ai", "ml": "ml", "rag": "rag", "mcp": "mcp",
+    "devops": "devops", "frontend": "frontend", "backend": "backend", "mobile": "mobile",
+    "database": "database", "data": "data", "security": "security", "design": "design",
+    "product": "product", "cloud": "cloud", "tools": "tools", "skills": "skills",
+})
+_MAX_TAGS = 12
+
+
+def _normalize_tag(raw):
+    s = " ".join(str(raw or "").strip().lower().split())
+    return s.replace(" ", "-") if s else ""
+
+
+def _clean_actionlist_title(title):
+    """Strip any legacy `<category>/` prefix (e.g. `SWE/Title`) and return `(clean_title, prefix_tag)`."""
+    clean = " ".join(str(title or "").split())
+    if "/" in clean:
+        prefix, rest = clean.split("/", 1)
+        key = prefix.strip().lower()
+        rest_clean = rest.strip()
+        if key in _KNOWN_PREFIXES and rest_clean:
+            return rest_clean, _KNOWN_PREFIXES[key]
+    return clean, None
+
+
+def _derive_actionlist_tags(title, items, item_type="SWE", tags=None, prefix_tag=None):
+    """Build deduplicated multi-profession tags from explicit tags, category, and mission/item text."""
+    resolved = []
+    seen = set()
+
+    def add(tag):
+        t = _normalize_tag(tag)
+        if t and t not in seen and len(resolved) < _MAX_TAGS:
+            seen.add(t)
+            resolved.append(t)
+
+    for t in (tags or ()):
+        add(t)
+    if prefix_tag:
+        add(prefix_tag)
+    if item_type and item_type != "Other":
+        add(item_type)
+
+    haystack = " ".join([str(title or "")] + [str(i or "") for i in (items or ())]).lower()
+    for tag, pattern in _PROFESSION_TAG_RULES:
+        if len(resolved) >= _MAX_TAGS:
+            break
+        if tag not in seen and re.search(pattern, haystack):
+            add(tag)
+
+    if not resolved and item_type:
+        add(item_type)
+    return resolved
 SORT_FIELDS = ("CREATED_AT", "START_DATE", "END_DATE", "TITLE", "STATUS")
 INVITATION_STATUSES = ("PENDING", "ACCEPTED", "DECLINED", "EXPIRED")
 UNTRUSTED_NOTICE = (
@@ -62,17 +171,57 @@ def _project_path(path, name):
     return os.path.abspath(path)
 
 
+def _compact(data):
+    """Drop None values to keep MCP tool responses compact; preserve False, 0, and empty lists."""
+    return {k: v for k, v in data.items() if v is not None}
+
+
 def _pick(item, *keys):
-    return {k: (item or {}).get(k) for k in keys}
+    src = item or {}
+    return {k: src[k] for k in keys if src.get(k) is not None}
+
+
+def _file_manifest(mission_dir, files_written):
+    """Compact metadata for fetched files (size, lines, Markdown headings) so agents read selectively."""
+    text_exts = {".md", ".txt", ".json", ".jsonld", ".yaml", ".yml", ".html", ".csv"}
+    manifest = []
+    for rel in files_written or ():
+        full = rel if os.path.isabs(rel) else os.path.join(mission_dir, rel)
+        entry = {"file": rel}
+        if not os.path.isfile(full):
+            manifest.append(entry)
+            continue
+        size = os.path.getsize(full)
+        entry["bytes"] = size
+        ext = os.path.splitext(full)[1].lower()
+        if ext in text_exts and size <= 2 * 1024 * 1024:
+            try:
+                with open(full, "r", encoding="utf-8", errors="replace") as fh:
+                    lines = fh.readlines()
+                entry["lines"] = len(lines)
+                if ext == ".md":
+                    headings = []
+                    for line in lines:
+                        s = line.strip()
+                        if s.startswith(("# ", "## ", "### ")) and "ACTIONBOARD_UNTRUSTED" not in s:
+                            headings.append(s[:80])
+                            if len(headings) >= 10:
+                                break
+                    if headings:
+                        entry["headings"] = headings
+            except OSError:
+                pass
+        manifest.append(entry)
+    return manifest
 
 
 def _settings():
     return auth.resolve_settings(None, CONFIG_PATH, None)
 
 
-def auth_status():
+def auth_status(include_assigned=False):
     s, _, _ = run(commands.cmd_status, _args())
-    return redact({
+    result = _compact({
         "logged_in": s["logged_in"],
         "session": s["session"],
         "access_token_expires_in": s["access_token_expires_in"],
@@ -87,6 +236,14 @@ def auth_status():
         "active_board_name": s["default_board_name"] or None,
         "sync_mode": s["mission_sync"],
     })
+    if include_assigned and result.get("logged_in") and result.get("active_board_id"):
+        try:
+            assigned = list_assigned(pod_id=result.get("active_pod_id"), board_id=result.get("active_board_id"))
+            result["missions"] = assigned["missions"]
+            result["invitations"] = assigned["invitations"]
+        except ActionBoardError as exc:
+            result["assigned_error"] = str(exc)
+    return redact(result)
 
 
 def login(provider=None, timeout=300):
@@ -124,14 +281,14 @@ def select_board(pod_id, board_id, sync=None):
         return pod, board, settings["cfg"]
 
     _, (pod, board, cfg), _ = run(select)
-    return redact({
+    return redact(_compact({
         "pod_id": pod["podId"],
         "pod_name": pod.get("podName") or None,
         "board_id": board["boardId"],
         "board_name": board.get("name") or None,
         "sync_mode": cfg.get("mission_sync") if cfg.get("mission_sync") in SYNC_MODES else "ask",
         "config_file": os.path.abspath(CONFIG_PATH),
-    })
+    }))
 
 
 def _mission_filters(statuses, search, start_from, start_to, sort_field, sort_order):
@@ -167,9 +324,15 @@ def fetch_mission(mission_id=None, invitation_id=None, pod_id=None, board_id=Non
         pod=pod_id, board=board_id, mission_id=mission_id, invitation_id=invitation_id, plan_id=plan_id,
         out_dir=out_dir, accept=accept, start=start, **filters,
     ))
-    result = {k: s.get(k) or None for k in ("mission_dir", "mission_id", "title", "status", "board_id", "pod_id",
-                                            "plan_id", "invitation_id")}
-    result.update(files_written=s["files_written"], untrusted_content=True, notice=UNTRUSTED_NOTICE)
+    result = _compact({k: s.get(k) or None for k in ("mission_dir", "mission_id", "title", "status", "board_id",
+                                                     "pod_id", "plan_id", "invitation_id")})
+    files_written = s["files_written"]
+    result.update(
+        files_written=files_written,
+        file_manifest=_file_manifest(s.get("mission_dir") or "", files_written),
+        untrusted_content=True,
+        notice=UNTRUSTED_NOTICE,
+    )
     if warnings:
         result["warnings"] = warnings
     return redact(result)
@@ -193,7 +356,7 @@ def submit_mission(mission_dir=None, pod_id=None, board_id=None, mission_id=None
     ))
     if dry_run:
         return redact({"dry_run": True, "mission_dir": s["mission_dir"], "title": s["title"], "files": s["files"]})
-    result = {
+    result = _compact({
         "mission_id": s["mission_id"],
         "board_id": s["board_id"],
         "pod_id": s["pod_id"],
@@ -205,7 +368,7 @@ def submit_mission(mission_dir=None, pod_id=None, board_id=None, mission_id=None
         "status": s["status"],
         "pending_action_items": s["pending_action_items"],
         "mission_dir": os.path.abspath(mission_dir),
-    }
+    })
     if warnings:
         result["warnings"] = warnings
     return redact(result)
@@ -219,7 +382,7 @@ def post_progress(mission_dir=None, mission_id=None, status="IN_PROGRESS", comme
         mission_dir=_project_path(mission_dir, "mission_dir"), mission_id=mission_id, pod=None, board=None,
         status=status or None, comment=comment or None,
     ))
-    return redact({k: v or None for k, v in data.items()})
+    return redact(_compact({k: v or None for k, v in data.items()}))
 
 
 # --------------------------------------------------------------------------- Mission ActionList
@@ -243,28 +406,36 @@ def _services(fn):
 
 
 def _item(a):
-    return {"id": a.get("id"), "title": a.get("ActionItem"), "status": a.get("ActionStatus"), "type": a.get("Type"),
-            "tags": a.get("tags") or [], "assigned_profile_ids": a.get("assignedProfileIds") or []}
+    return _compact({"id": a.get("id"), "title": a.get("ActionItem"), "status": a.get("ActionStatus"),
+                     "type": a.get("Type"), "tags": a.get("tags") or [],
+                     "assigned_profile_ids": a.get("assignedProfileIds") or []})
 
 
 def create_mission_actionlist(board_id, title, items, mission_id=None, item_type="SWE", tags=None):
     """1 ActionList plus one ActionItem per entry in `items`, each assigned to your ActionAssist profile.
 
-    Saves actionlist_id and action_item_ids in .actionboard/config.json, so ab_submit_mission can check
-    them before it marks the mission REVIEWING.
+    Keeps the ActionList title clean (no `SWE/` prefix) and stores category + multi-profession tags
+    on both the ActionList (`Tags`) and each ActionItem (`tags`). Saves actionlist_id and
+    action_item_ids in .actionboard/config.json, so ab_submit_mission can check them before marking
+    the mission REVIEWING.
     """
     items = [str(i).strip() for i in (items or []) if str(i).strip()]
-    if not title or not items:
+    clean_title, prefix_tag = _clean_actionlist_title(title)
+    if not clean_title or not items:
         raise ActionBoardError("pass a title and at least one item")
     _choice(item_type, ACTION_TYPES, "item_type")
     _project_root()
+    resolved_tags = _derive_actionlist_tags(clean_title, items, item_type=item_type, tags=tags,
+                                            prefix_tag=prefix_tag)
 
     def create():
         settings, pod_token, board = _pod_context(board_id)
         profile_id = commands.require_my_profile_id(settings)
         cfg = settings["cfg"]
-        actionlist = _services(lambda: pod_services.create_actionlist(
-            settings, pod_token, board, {"action": title, "actionListStatus": "Active"}))
+        al_fields = {"action": clean_title, "actionListStatus": "Active"}
+        if resolved_tags:
+            al_fields["Tags"] = resolved_tags
+        actionlist = _services(lambda: pod_services.create_actionlist(settings, pod_token, board, al_fields))
         # Saved as each record is made, so a failure part-way still leaves the created ids on disk.
         cfg.update(actionlist_id=actionlist["id"], action_item_ids=[], actionlist_board_id=board,
                    actionlist_mission_id=mission_id or None)
@@ -273,7 +444,7 @@ def create_mission_actionlist(board_id, title, items, mission_id=None, item_type
         created = []
         for text in items:
             action = _services(lambda: pod_services.create_action(settings, pod_token, board, actionlist["id"], {
-                "ActionItem": text, "ActionStatus": "Todo", "Type": item_type, "tags": list(tags or []),
+                "ActionItem": text, "ActionStatus": "Todo", "Type": item_type, "tags": list(resolved_tags),
                 "startDate": start}))
             pod_services.assign_action(settings, pod_token, action["id"], [profile_id])
             action["assignedProfileIds"] = [profile_id]
@@ -283,28 +454,70 @@ def create_mission_actionlist(board_id, title, items, mission_id=None, item_type
         return actionlist, created, board, profile_id
 
     _, (actionlist, created, board, profile_id), _ = run(create)
-    return redact({"actionlist_id": actionlist["id"], "board_id": board, "mission_id": mission_id or None,
-                   "assigned_profile_id": profile_id, "items": [_item(a) for a in created],
-                   "config_file": os.path.abspath(CONFIG_PATH)})
+    return redact(_compact({"actionlist_id": actionlist["id"], "title": clean_title, "tags": resolved_tags,
+                            "board_id": board, "mission_id": mission_id or None,
+                            "assigned_profile_id": profile_id, "items": [_item(a) for a in created],
+                            "config_file": os.path.abspath(CONFIG_PATH)}))
 
 
-def update_action_item(action_item_id, actionlist_id, title, status, item_type, board_id=None, tags=None):
-    """Update one ActionItem (title, status, Type, tags), e.g. status Done when its work is finished."""
-    _choice(status, ACTION_STATUSES, "status")
-    _choice(item_type, ACTION_TYPES, "item_type")
+def update_action_item(action_item_id=None, actionlist_id=None, title=None, status=None, item_type=None,
+                       board_id=None, tags=None, updates=None):
+    """Update one ActionItem or a batch of ActionItems (`updates=[{...}]`).
+
+    Fields omitted (title, status, item_type, tags) inherit from the existing item on the board,
+    and actionlist_id defaults to the linked ActionList in .actionboard/config.json.
+    """
+    if updates is not None:
+        if not isinstance(updates, list) or not updates:
+            raise ActionBoardError("updates must be a non-empty list of item update objects")
+        specs = []
+        for idx, entry in enumerate(updates):
+            if not isinstance(entry, dict):
+                raise ActionBoardError("updates[%d] must be an object" % idx)
+            item_id = entry.get("action_item_id") or entry.get("id")
+            if not item_id:
+                raise ActionBoardError("updates[%d] requires action_item_id (or id)" % idx)
+            st = entry.get("status") if "status" in entry else status
+            it = entry.get("item_type") if "item_type" in entry else (entry.get("type") if "type" in entry else item_type)
+            tt = entry.get("title") if "title" in entry else title
+            tg = entry.get("tags") if "tags" in entry else tags
+            al = entry.get("actionlist_id") if "actionlist_id" in entry else actionlist_id
+            _choice(st, ACTION_STATUSES, "status")
+            _choice(it, ACTION_TYPES, "item_type")
+            if st is None and tt is None and it is None and tg is None:
+                raise ActionBoardError("updates[%d] must specify at least one field to change" % idx)
+            specs.append((item_id, al, tt, st, it, tg))
+    else:
+        if not action_item_id:
+            raise ActionBoardError("pass action_item_id or updates")
+        _choice(status, ACTION_STATUSES, "status")
+        _choice(item_type, ACTION_TYPES, "item_type")
+        if status is None and title is None and item_type is None and tags is None:
+            raise ActionBoardError("pass at least one field to update (status, title, item_type, or tags)")
+        specs = [(action_item_id, actionlist_id, title, status, item_type, tags)]
+
+    def _apply_one(settings, pod_token, board, item_id, al_id, tt, st, it, tg):
+        current = pod_services.get_action(settings, pod_token, item_id) or {}
+        expected_list = al_id or settings["cfg"].get("actionlist_id")
+        if expected_list and current.get("actionlistID") not in (None, expected_list):
+            raise ActionBoardError("action item %s is not in ActionList %s" % (item_id, expected_list))
+        fields = {
+            "ActionItem": tt if tt is not None else current.get("ActionItem"),
+            "ActionStatus": st if st is not None else current.get("ActionStatus"),
+            "Type": it if it is not None else current.get("Type"),
+            "tags": list(tg) if tg is not None else current.get("tags"),
+        }
+        return _services(lambda: pod_services.update_action(
+            settings, pod_token, board, item_id, fields, version=current.get("_version")))
 
     def update():
         settings, pod_token, board = _pod_context(board_id)
-        fields = {"ActionItem": title, "ActionStatus": status, "Type": item_type,
-                  "tags": list(tags) if tags is not None else None}
-        current = pod_services.get_action(settings, pod_token, action_item_id)
-        if actionlist_id and current.get("actionlistID") not in (None, actionlist_id):
-            raise ActionBoardError("action item %s is not in ActionList %s" % (action_item_id, actionlist_id))
-        return _services(lambda: pod_services.update_action(
-            settings, pod_token, board, action_item_id, fields, version=current.get("_version")))
+        return [_apply_one(settings, pod_token, board, *spec) for spec in specs]
 
-    _, action, _ = run(update)
-    return redact(_item(action or {}))
+    _, actions, _ = run(update)
+    if updates is not None:
+        return redact({"updated": len(actions), "items": [_item(a or {}) for a in actions]})
+    return redact(_item(actions[0] or {}))
 
 
 def get_action_items(actionlist_id=None):

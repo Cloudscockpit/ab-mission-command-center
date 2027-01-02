@@ -42,11 +42,26 @@ def test_all_tools_are_listed():
 def test_auth_status_logged_out(transport):
     status = data(call("ab_auth_status"))
     assert status == {
-        "logged_in": False, "session": "none", "access_token_expires_in": None, "renewal_error": None,
-        "email": None, "profile_id": None, "connection_mode": "edge", "token_store": "none",
-        "active_pod_id": None, "active_pod_name": None, "active_board_id": None, "active_board_name": None,
-        "sync_mode": "ask",
+        "logged_in": False, "session": "none", "connection_mode": "edge",
+        "token_store": "none", "sync_mode": "ask",
     }
+    assert all(v is not None for v in status.values())
+
+
+def test_auth_status_include_assigned_when_logged_out_is_safe(transport):
+    status = data(call("ab_auth_status", include_assigned=True))
+    assert status["logged_in"] is False
+    assert "missions" not in status and "invitations" not in status
+
+
+def test_auth_status_include_assigned_bootstraps_in_one_call(logged_in):
+    call("ab_select_board", pod_id="pod-alpha-1", board_id="board-eng-42")
+    status = data(call("ab_auth_status", include_assigned=True))
+    assert status["logged_in"] is True
+    assert status["active_board_id"] == "board-eng-42"
+    assert isinstance(status["missions"], list) and len(status["missions"]) >= 1
+    assert isinstance(status["invitations"], list)
+    assert all(v is not None for v in status.values())
 
 
 def test_login_stores_tokens_in_0600_file_and_reports_status(logged_in):

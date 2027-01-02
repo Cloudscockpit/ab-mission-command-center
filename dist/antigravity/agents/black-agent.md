@@ -152,8 +152,9 @@ When the user says "go":
 
    When syncing, write the Mission Brief and Mission Plan to disk with the `mission-brief` and
    `mission-plan` skills, then call `ab_submit_mission` with `mission_dir: <mission-dir>` and `status: IN_PROGRESS`.
-   Then call `ab_create_mission_actionlist` once with `title: <mission title>`, the `mission_id` that
-   `ab_submit_mission` returned, and `items`: the Mission Plan's steps as five short titles (one per
+   Then call `ab_create_mission_actionlist` once with a clean `title: <mission title>` (no category prefix like `SWE/`),
+   relevant `tags` for the profession/domain (e.g. `["swe", "ui", "mobile"]`, `["finance", "audit"]`, `["legal", "contracts"]`),
+   the `mission_id` that `ab_submit_mission` returned, and `items`: the Mission Plan's steps as five short titles (one per
    assignment or wave; merge or split to make five). Keep the returned `actionlist_id` and item ids.
    A sync call that fails is reported in one line and never blocks the mission. If `ab_submit_mission`
    says an ActionAssist Profile is required, tell the user once and skip board sync for this mission.

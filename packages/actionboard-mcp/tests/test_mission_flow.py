@@ -213,7 +213,7 @@ def test_actionlist_five_items_done_then_reviewing(logged_in, mission_dir):
         for i in created["items"]]
     for item in logged_in.actions.values():
         assert item["ActionStatus"] == "Todo" and item["Type"] == "SWE" and item["boardId"] == "board-eng-42"
-        assert item["tags"] == ["api"] and item["startDate"].endswith("Z")
+        assert "api" in item["tags"] and "swe" in item["tags"] and item["startDate"].endswith("Z")
 
     cfg = json.loads(Path(".actionboard/config.json").read_text())
     assert cfg["actionlist_id"] == created["actionlist_id"]
@@ -221,7 +221,7 @@ def test_actionlist_five_items_done_then_reviewing(logged_in, mission_dir):
 
     # Not all Done: files go up, but the mission is not handed over for review.
     first = data(call("ab_submit_mission", mission_dir=mission_dir))
-    assert first["status"] is None
+    assert "status" not in first
     assert [p["title"] for p in first["pending_action_items"]] == PLAN_ITEMS
     assert any("not marked REVIEWING" in w for w in first["warnings"])
     assert "REVIEWING" not in status_updates(logged_in)
@@ -284,3 +284,98 @@ def test_ab_cli_actionlist_commands(logged_in, capsys):
     capsys.readouterr()
     assert cli.main(["action-items"]) == 0
     assert json.loads(capsys.readouterr().out)["all_done"] is True
+
+
+def test_update_action_item_partial_and_batch(logged_in, mission_dir):
+    select()
+    created = data(call("ab_create_mission_actionlist", board_id=None, title="Batch plan",
+                        items=PLAN_ITEMS, tags=["api"]))
+    first_id = created["items"][0]["id"]
+    # Partial single-item update: only id + status needed; title, type, tags, actionlist_id inherited.
+    one = data(call("ab_update_action_item", action_item_id=first_id, status="In_Progress"))
+    assert one["status"] == "In_Progress"
+    assert one["title"] == PLAN_ITEMS[0]
+    assert one["type"] == "SWE"
+    assert "api" in one["tags"] and "swe" in one["tags"]
+
+    # Batch update: mark all 5 items Done in one tool call.
+    batch = data(call("ab_update_action_item",
+                      updates=[{"action_item_id": i["id"]} for i in created["items"]],
+                      status="Done"))
+    assert batch["updated"] == 5
+    assert all(i["status"] == "Done" for i in batch["items"])
+    # Now submit_mission should transition to REVIEWING.
+    submitted = data(call("ab_submit_mission", mission_dir=mission_dir))
+    assert submitted["status"] == "REVIEWING"
+
+
+def test_fetch_mission_returns_file_manifest(logged_in):
+    select()
+    fetched = data(call("ab_fetch_mission"))
+    assert fetched["untrusted_content"] is True
+    assert all(v is not None for v in fetched.values())
+    manifest = fetched["file_manifest"]
+    assert len(manifest) == len(fetched["files_written"])
+    brief_entry = next(m for m in manifest if m["file"].endswith("mission-brief.md"))
+    assert brief_entry["bytes"] > 0 and brief_entry["lines"] > 0
+    assert all("ACTIONBOARD_UNTRUSTED" not in h for h in brief_entry.get("headings", []))
+
+
+def test_ab_cli_status_assigned_and_batch_action_update(logged_in, capsys):
+    select()
+    assert cli.main(["status", "--assigned"]) == 0
+    st = json.loads(capsys.readouterr().out)
+    assert st["logged_in"] is True and isinstance(st["missions"], list)
+
+    assert cli.main(["mission-actionlist", "--title", "CLI Batch", "--item", "Step 1", "--item", "Step 2"]) == 0
+    created = json.loads(capsys.readouterr().out)
+    ids = [i["id"] for i in created["items"]]
+    assert cli.main(["action-update", "--id", ids[0], "--id", ids[1], "--status", "Done"]) == 0
+    res = json.loads(capsys.readouterr().out)
+    assert res["updated"] == 2 and all(i["status"] == "Done" for i in res["items"])
+
+
+def test_actionlist_moves_prefix_to_tags_and_derives_multi_profession_tags(logged_in):
+    select()
+    # 1. Legacy SWE/ prefix is stripped from title and placed into Tags/tags alongside inferred UI + caller tags
+    res = data(call("ab_create_mission_actionlist", board_id=None,
+                    title="SWE/Make the color button floatable",
+                    items=["Update React component", "Add Playwright QA test"],
+                    item_type="SWE", tags=["mobile"]))
+    assert res["title"] == "Make the color button floatable"
+    assert {"mobile", "swe", "ui", "frontend", "qa"}.issubset(set(res["tags"]))
+    al_create = queries_named(logged_in, "actionlists_createActionList")[-1]["variables"]["input"]
+    assert al_create["action"] == "Make the color button floatable"
+    assert al_create["Tags"] == res["tags"]
+    assert all(i["tags"] == res["tags"] for i in res["items"])
+
+    # 2. AI/RAG/VectorDB/MCP tags inferred cleanly without touching title
+    ai_res = data(call("ab_create_mission_actionlist", board_id=None,
+                       title="Build RAG search with VectorDB and MCP tools",
+                       items=["Wire embeddings", "Add skill workflow"],
+                       item_type="SWE"))
+    assert ai_res["title"] == "Build RAG search with VectorDB and MCP tools"
+    assert {"swe", "rag", "vectordb", "mcp", "tools", "skills"}.issubset(set(ai_res["tags"]))
+
+    # 3. Non-SWE professions (Legal, Finance, Healthcare, NGO)
+    legal = data(call("ab_create_mission_actionlist", board_id=None,
+                      title="Legal/Review vendor NDA and GDPR privacy policy",
+                      items=["Check contract indemnity clause"],
+                      item_type="Legal"))
+    assert legal["title"] == "Review vendor NDA and GDPR privacy policy"
+    assert {"legal", "compliance"}.issubset(set(legal["tags"]))
+
+    fin = data(call("ab_create_mission_actionlist", board_id=None,
+                    title="Q4 tax audit and budget forecast",
+                    items=["Reconcile payroll and invoices"],
+                    item_type="Finance"))
+    assert fin["title"] == "Q4 tax audit and budget forecast"
+    assert {"finance", "accounting"}.issubset(set(fin["tags"]))
+
+    # 4. Legitimate slash inside title (CI/CD) is preserved untouched
+    cicd = data(call("ab_create_mission_actionlist", board_id=None,
+                     title="Fix CI/CD pipeline",
+                     items=["Update GitHub Actions workflow"],
+                     item_type="SWE"))
+    assert cicd["title"] == "Fix CI/CD pipeline"
+    assert {"swe", "devops"}.issubset(set(cicd["tags"]))
