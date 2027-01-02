@@ -1,0 +1,5 @@
+[
+  {"id": "ITEM-ID-1", "title": "List my open opportunities", "position": 1, "uses_previous": false},
+  {"id": "ITEM-ID-2", "title": "Review opportunities closing soon", "position": 2, "uses_previous": false},
+  {"id": "ITEM-ID-5", "title": "Weekly digest", "position": 5, "uses_previous": true}
+]

@@ -380,7 +380,7 @@
   <header class="hero">
     <div class="wordmark">
       <span class="v">ActionBoard V5 AgentFormation</span>
-      <span class="ver">v1.0.0 · MIT</span>
+      <span class="ver">v1.5.0 · MIT</span>
     </div>
 
     <p class="thesis">
@@ -389,7 +389,7 @@
     </p>
 
     <p class="hero-sub">
-      One package for Claude Code, OpenCode, Codex CLI and Antigravity CLI. One command drafts
+      One package for Claude Code, Claude Cowork, OpenCode, Codex CLI and Antigravity CLI. One command drafts
       the mission, assigns each agent its own files, flags what it can't do yet, and stops for
       your go-ahead.
     </p>
@@ -401,10 +401,11 @@
 
     <div class="meta-row">
       <span><i class="dot"></i>Claude Code</span>
+      <span><i class="dot"></i>Claude Cowork</span>
       <span><i class="dot"></i>OpenCode</span>
       <span><i class="dot"></i>Codex CLI</span>
       <span><i class="dot"></i>Antigravity CLI</span>
-      <span>15 skills · 6 agents</span>
+      <span>22 skills · 6 agents</span>
     </div>
   </header>
 
@@ -850,6 +851,54 @@ agy plugin validate --strict dist/antigravity</code></pre>
           from Guided to Actionlist to Autonomous.
         </p>
       </div>
+    </div>
+  </section>
+
+  <section id="partner-central">
+    <div class="eyebrow">New in 1.5.0 · optional integration</div>
+    <h2>Ask AWS Partner Central from an ActionList</h2>
+    <p class="lede">
+      A solution team writes its Partner Central questions as an ActionList on the Board, one
+      read-only question per item. The alliance lead runs the list from a laptop: each item goes to
+      the AWS Partner Central agents MCP server from a local OpenShell sandbox, the answers stay on
+      the laptop, and each item's status goes back to the Board.
+    </p>
+
+    <div class="split">
+      <div class="panel">
+        <div class="panel-title"><h3>Run a list</h3><span class="badge">alliance lead</span></div>
+        <pre><code>actionboard-cli action list --list &lt;LIST_ID&gt; --no-input --json \
+  | jq '…' &gt; items.json
+runner/pc-run --items items.json --exec-prefix "$PWD/pc-exec" --dry-run
+runner/pc-run --items items.json --exec-prefix "$PWD/pc-exec" | tee summary.json
+actionboard-cli action status &lt;ITEM_ID&gt; Done --no-input --json</code></pre>
+        <p>
+          Each item becomes one <code>claude -p</code> call inside the sandbox. Answers go to
+          <code>results/&lt;date&gt;/&lt;n&gt;-&lt;slug&gt;.md</code>; the summary lists each
+          item's status, cost and result file.
+        </p>
+      </div>
+      <div class="panel">
+        <div class="panel-title"><h3>Why it can't write</h3><span class="badge">read-only</span></div>
+        <ul>
+          <li>Only <code>getSession</code> and <code>sendMessage</code> are available; every
+            built-in tool is denied.</li>
+          <li>A proposed write comes back as <code>requires_approval</code>. The runner never
+            approves it and marks the item <code>approval_rejected</code>.</li>
+          <li>The bundled IAM policy reads the AWS catalog only and denies every write family, and
+            <code>pc-exec</code> refuses any other identity unless you opt out.</li>
+          <li>The sandbox reaches only Partner Central, the Anthropic API and package registries.</li>
+          <li>AWS credentials live in the one process that needs them; key-like strings and account
+            numbers are masked in every result.</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="note" style="margin-top:1.5rem">
+      <strong>Setup and audit trail:</strong> the IAM role, sandbox policy, Anthropic sign-in, MCP
+      registration and what each run records are in
+      <a href="https://github.com/Cloudscockpit/ab-mission-command-center/tree/main/integrations/partner-central">integrations/partner-central</a>.
+      Nothing else in the plugin depends on it.
     </div>
   </section>
 

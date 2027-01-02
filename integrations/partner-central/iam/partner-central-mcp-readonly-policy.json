@@ -1,0 +1,73 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "OAuthSignInForMcpClient",
+      "Effect": "Allow",
+      "Action": [
+        "signin:AuthorizeOAuth2Access",
+        "signin:CreateOAuth2Token"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "PartnerCentralReadAwsCatalogOnly",
+      "Effect": "Allow",
+      "Action": [
+        "partnercentral:UseSession",
+        "partnercentral:ListOpportunities",
+        "partnercentral:SearchOpportunities",
+        "partnercentral:GetOpportunity",
+        "partnercentral:GetAwsOpportunitySummary",
+        "partnercentral:ListEngagementInvitations",
+        "partnercentral:GetEngagementInvitation",
+        "partnercentral:ListEngagements",
+        "partnercentral:SearchEngagements",
+        "partnercentral:GetEngagement",
+        "partnercentral:ListEngagementMembers",
+        "partnercentral:ListEngagementResourceAssociations",
+        "partnercentral:ListSolutions"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "partnercentral:Catalog": "AWS"
+        }
+      }
+    },
+    {
+      "Sid": "DenyPartnerCentralWriteFamilies",
+      "Effect": "Deny",
+      "Action": [
+        "partnercentral:Create*",
+        "partnercentral:Update*",
+        "partnercentral:Submit*",
+        "partnercentral:Assign*",
+        "partnercentral:Associate*",
+        "partnercentral:Disassociate*",
+        "partnercentral:Start*",
+        "partnercentral:Accept*",
+        "partnercentral:Reject*",
+        "partnercentral:Put*",
+        "partnercentral:Delete*",
+        "partnercentral:Cancel*",
+        "partnercentral:Amend*",
+        "partnercentral:Recall*",
+        "partnercentral:Batch*",
+        "partnercentral:Deactivate*",
+        "partnercentral:Stop*",
+        "partnercentral:Send*",
+        "partnercentral:Enroll*",
+        "partnercentral:TagResource",
+        "partnercentral:UntagResource"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "DenyMarketplaceChangeSets",
+      "Effect": "Deny",
+      "Action": "aws-marketplace:StartChangeSet",
+      "Resource": "*"
+    }
+  ]
+}

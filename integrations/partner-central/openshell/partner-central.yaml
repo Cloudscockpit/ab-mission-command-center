@@ -1,0 +1,42 @@
+# Partner Central ActionList sandbox (pc-actionlist). Phase A: egress + filesystem only.
+# Deny by default: anything not listed below is refused.
+# Static sections (filesystem_policy, landlock) are locked at creation.
+# Binary bindings: a connection matches only if the destination AND the resolved
+# executable match inside the same block. Paths were verified with readlink -f
+# inside pc-actionlist on 2026-12-26 (see README.md). Re-verify after a base-image bump.
+version: 1
+filesystem_policy:
+  include_workdir: true
+  read_only: [/usr, /lib, /etc]
+  read_write: [/tmp, /dev/null]
+landlock:
+  compatibility: best_effort
+network_policies:
+  anthropic_api:
+    name: anthropic-api
+    endpoints:
+      - host: api.anthropic.com
+        port: 443
+        protocol: rest
+        enforcement: enforce
+        access: read-write
+    binaries:
+      - { path: /usr/local/bin/claude }
+      - { path: /usr/bin/node }
+  partner_central_mcp:
+    name: partner-central-mcp
+    endpoints:
+      - { host: partnercentral-agents-mcp.us-east-1.api.aws, port: 443 }
+    binaries:
+      - { path: /usr/bin/curl }
+      - { path: /usr/bin/node }
+      - { path: /usr/local/bin/uv }
+  packages:
+    name: packages
+    endpoints:
+      - { host: pypi.org, port: 443 }
+      - { host: files.pythonhosted.org, port: 443 }
+      - { host: registry.npmjs.org, port: 443 }
+    binaries:
+      - { path: /usr/local/bin/uv }
+      - { path: /usr/bin/node }

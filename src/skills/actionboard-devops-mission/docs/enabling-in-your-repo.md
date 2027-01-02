@@ -30,6 +30,8 @@ The registry is the part that matters. The skill is replaceable and the gate is 
 
 ## 2. Install
 
+> **Cowork and plugin installs:** the paths below assume you copy the skill into a project's `.claude/skills/` directory (Claude Code). When ActionBoard is installed as a plugin (Claude Code plugin or Cowork), the skill is already available at `{{skills_root}}/actionboard-devops-mission/`: skip the copy, and run the scripts from that path instead of `.claude/skills/actionboard-devops-mission/`. The registry (`.actionboard/registry.json`) still lives in your project folder, so Cowork needs a project folder selected.
+
 ```bash
 # From the repo root
 mkdir -p .claude/skills

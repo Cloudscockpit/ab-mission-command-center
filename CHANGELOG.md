@@ -1,5 +1,50 @@
 # Changelog
 
+## 1.5.0 — 2026-12-27
+
+This release includes the Claude Cowork work that was prepared as 1.4.3 (#26). 1.4.3 was never
+tagged.
+
+### Added
+- AWS Partner Central integration (`integrations/partner-central/`). Runs the items of an
+  ActionBoard ActionList against the AWS Partner Central agents MCP server from a local OpenShell
+  sandbox, one read-only question per item. It contains:
+  - The runner `pc-run`. It makes only the two Partner Central tools available and denies every
+    built-in tool. It never approves a write, and marks an item `approval_rejected` when Partner
+    Central asks for approval. It redacts key-like strings, Anthropic tokens and 12-digit numbers.
+    A timeout kills the item's whole process group. It writes one result file per item and prints
+    a JSON summary.
+  - The host wrapper `pc-exec`. It refuses any AWS identity other than the read-only role unless
+    `PC_ALLOW_NON_READONLY=1` is set. It then loads short-lived credentials from the profile into
+    one sandboxed process.
+  - The sandbox network policy, an OpenShell provider profile for an Anthropic OAuth token, and a
+    read-only IAM policy (AWS catalog only, every write family denied).
+  - A guide to the ActionBoard loop: pull the list with `actionboard-cli`, run it, and write the
+    statuses back.
+
+  Results stay on the operator's machine; `.gitignore` keeps result and items files out of git.
+  The integration is optional; missions and the `actionboard` MCP server do not depend on it.
+- An OpenShell sandbox acceptance test for `actionboard-mcp`
+  (`packages/actionboard-mcp/tests/sandbox/`, #25). It is a manual, stdlib-only harness that
+  checks the stdio MCP server, the `ab` and `actionboard-cli` CLIs, and the sandbox lockdown, plus
+  optional live read-only checks after a sign-in.
+- CI runs the Partner Central runner tests on Linux and macOS, and the Cowork contract test
+  (`tests/contract/test_cowork_compat.py`) on the full OS and Python matrix.
+- Claude Cowork compatibility. The plugin installs from the GitHub marketplace and runs in Cowork.
+- Single-agent fallback. When the Black Agent runs as a subagent without the `Agent` tool, it does
+  recon itself, presents the plan, and stops. The main session dispatches Red, Blue and Yellow after
+  your `go`.
+- `start-mission` is also available as a skill, for runtimes that do not expand plugin commands.
+- A "Using in Claude Cowork" section in the README, and a Cowork column in
+  `docs/capability-matrix.md`.
+
+### Changed
+- Hooks never block when POSIX `sh` is missing: the OpenShell guard is skipped and the command runs.
+  Without Python 3.9+, commands that mention openshell still prompt for confirmation.
+- Docs now note the Cowork caveats: the optional `actionboard` MCP server needs uv, git and network
+  access, and Context7 is a remote MCP server.
+- The MCP and `actionboard-cli` pins move to `@v1.5.0`. The tag must exist before the pin resolves.
+
 ## 1.4.2 — 2026-12-01
 
 ### Added

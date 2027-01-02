@@ -1,0 +1,20 @@
+id: claude-code-oauth
+display_name: Claude Code (OAuth bearer)
+description: Claude Code CLI authenticated with an Anthropic OAuth access token (ant CLI user_oauth)
+category: agent
+credentials:
+  - name: ANTHROPIC_AUTH_TOKEN
+    env_var: ANTHROPIC_AUTH_TOKEN
+    required: true
+    auth_style: bearer
+    header_name: Authorization
+endpoints:
+- host: api.anthropic.com
+  port: 443
+  protocol: rest
+  access: read-write
+  enforcement: enforce
+binaries:
+- /usr/bin/claude
+- /usr/local/bin/claude
+inference_capable: true

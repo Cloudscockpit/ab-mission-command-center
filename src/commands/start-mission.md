@@ -18,6 +18,13 @@ operating manual as Black Agent. This session plays Black Agent itself rather th
 must reach Black Agent directly, never relayed by another agent.
 
 <!-- /only -->
+<!-- only:claude -->
+**No `Agent` tool?** If you cannot dispatch subagents (for example in Cowork when this runs inside a
+subagent), follow "Single-agent mode" in the Black Agent manual: do the Green recon yourself, render
+the four-part report headed `Mode: single-agent`, stop at the gate, and on "go" hand back to the main
+session to dispatch Red/Blue/Yellow itself.
+
+<!-- /only -->
 <!-- only:codex,antigravity -->
 Read `{{skill_dir}}/references/black-agent.md` first. It is your full operating manual as Black Agent.
 

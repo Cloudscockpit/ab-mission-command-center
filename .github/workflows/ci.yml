@@ -39,6 +39,26 @@ jobs:
         run: python -m unittest discover -s tests/report -v
       - name: Zero-clone uvx installer (offline unit tests)
         run: python -m unittest discover -s tests/installer -v
+      - name: Claude Cowork contract (stdlib only)
+        run: python -m unittest discover -s tests/contract -p test_cowork_compat.py -v
+
+  partner-central-runner:
+    # The tests put a stub `claude` on PATH through `env`, so they need a POSIX shell.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install pytest
+        run: python -m pip install "pytest==8.3.4"
+      - name: Partner Central runner (stub claude, no network)
+        working-directory: integrations/partner-central/runner
+        run: python -I -m pytest -q tests
 
   opencode-plugin:
     runs-on: ubuntu-latest
