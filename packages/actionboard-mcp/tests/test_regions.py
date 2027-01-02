@@ -81,3 +81,34 @@ def test_ab_cli_login_region_flag(logged_in, capsys):
     assert cli.main(["login", "--region", "usa"]) == 0
     out = json.loads(capsys.readouterr().out)
     assert out["logged_in"] is True and out["region"] == "us"
+
+
+def test_switching_back_and_forth_between_bd_and_us_reuses_saved_sessions_and_boards(logged_in):
+    from actionboard_mcp.actionboard_cli import keychain
+    assert "region_sessions" in keychain.SECRET_KEYS
+
+    # 1. Start in BD with a selected board
+    data(call("ab_select_board", pod_id="pod-alpha-1", board_id="board-eng-42"))
+    before_us = len(logged_in.login_providers)
+
+    # 2. First time switching to US -> runs browser login once, saves BD session & BD board
+    us_first = data(call("ab_login", region="us"))
+    assert us_first["logged_in"] is True and us_first["region"] == "us"
+    assert "active_board_id" not in us_first
+    assert len(logged_in.login_providers) == before_us + 1
+
+    # 3. Switch back to BD -> reuses saved BD session with ZERO browser login and restores BD board!
+    bd_back = data(call("ab_login", region="bd"))
+    assert bd_back["logged_in"] is True and bd_back["region"] == "bd"
+    assert bd_back["active_board_id"] == "board-eng-42"
+    assert len(logged_in.login_providers) == before_us + 1  # no new browser login!
+
+    # 4. Switch back to US -> also reuses saved US session with ZERO browser login!
+    us_back = data(call("ab_login", region="us"))
+    assert us_back["logged_in"] is True and us_back["region"] == "us"
+    assert len(logged_in.login_providers) == before_us + 1  # still no new browser login!
+
+    # 5. Explicit provider forces a fresh browser sign-in
+    data(call("ab_login", region="bd", provider="Google"))
+    assert len(logged_in.login_providers) == before_us + 2
+    assert logged_in.login_providers[-1] == "Google"

@@ -71,6 +71,11 @@ def _known_secrets():
     values = [creds.get(k) for k in _SECRET_FIELDS]
     for pod in (creds.get("pod_tokens") or {}).values():
         values += [(pod or {}).get("id_token"), (pod or {}).get("access_token")]
+    for sess in (creds.get("region_sessions") or {}).values():
+        if isinstance(sess, dict):
+            values += [sess.get(k) for k in ("access_token", "id_token", "refresh_token")]
+            for pod in (sess.get("pod_tokens") or {}).values():
+                values += [(pod or {}).get("id_token"), (pod or {}).get("access_token")]
     return [v for v in values if isinstance(v, str) and len(v) >= 8]
 
 

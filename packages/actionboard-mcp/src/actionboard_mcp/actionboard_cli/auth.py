@@ -33,6 +33,46 @@ def token_is_valid(token, skew_seconds=60):
     return True
 
 
+REGION_SESSION_FIELDS = (
+    "access_token", "id_token", "refresh_token", "pod_tokens", "email", "user_id", "profile_id",
+)
+
+
+def save_region_session(creds, region):
+    """Snapshot the active top-level session fields into creds['region_sessions'][region]."""
+    if not region or not isinstance(creds, dict):
+        return
+    snapshot = {}
+    for k in REGION_SESSION_FIELDS:
+        v = creds.get(k)
+        if v not in (None, "", {}):
+            snapshot[k] = dict(v) if isinstance(v, dict) else v
+    if snapshot.get("access_token") or snapshot.get("refresh_token"):
+        sessions = creds.get("region_sessions")
+        if not isinstance(sessions, dict):
+            sessions = {}
+            creds["region_sessions"] = sessions
+        sessions[region] = snapshot
+
+
+def switch_region_session(creds, from_region, to_region):
+    """Preserve `from_region`'s session and restore `to_region`'s saved session (if any).
+
+    Returns True when `to_region` already has a stored access_token or refresh_token.
+    """
+    if from_region and from_region != to_region:
+        save_region_session(creds, from_region)
+    for k in REGION_SESSION_FIELDS:
+        creds.pop(k, None)
+    creds["region"] = to_region
+    saved = (creds.get("region_sessions") or {}).get(to_region)
+    if isinstance(saved, dict):
+        for k in REGION_SESSION_FIELDS:
+            if k in saved and saved[k] not in (None, "", {}):
+                creds[k] = dict(saved[k]) if isinstance(saved[k], dict) else saved[k]
+    return bool(creds.get("access_token") or creds.get("refresh_token"))
+
+
 def resolve_settings(cred_path=None, config_path=".actionboard/config.json", args=None):
     from .common import DEFAULT_REGION
     from .common import DEFAULT_S3_BUCKET

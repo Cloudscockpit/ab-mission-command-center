@@ -1,6 +1,6 @@
 ---
 name: ab-login
-description: Log in to ActionBoard and select a Pod and Board through the ActionBoard MCP tools. Use for "ab-login", login/pod/board switching, or "Not logged in" errors from submit or fetch.
+description: Log in to ActionBoard, switch regions (bd/us), and select a Pod and Board through the ActionBoard MCP tools. Use for "ab-login", region/pod/board switching, or "Not logged in" errors from submit or fetch.
 ---
 
 # ActionBoard Login, Pod and Board Selection
@@ -20,17 +20,28 @@ needs [uv](https://docs.astral.sh/uv/) (`uvx`) and a restart of this agent sessi
 
 Call `ab_auth_status`.
 
-- `logged_in` is `true`: skip to Step 3. Before a long task, check `access_token_expires_in`
+- If the user asked to **switch region** (e.g. `/ab-login us`, `/ab-login bd`, "switch to US/BD"):
+  call `ab_login` with `region: "us"` (or `"bd"`). If that region already has a valid saved session,
+  it switches immediately without opening a browser and restores that region's Pod/Board; if a Board
+  is already restored, confirm the active region/Pod/Board and stop, otherwise continue to Step 3.
+- `logged_in` is `true` (and no region switch was requested): keep the current `region` — do NOT ask
+  for the region again. Skip to Step 3. Before a long task, check `access_token_expires_in`
   (seconds); if it is under about 10 minutes, offer to sign in again now rather than mid-task.
 - `logged_in` is `false`: continue with Step 2. If `renewal_error` is set, the stored session
   expired and ActionBoard refused to renew it; tell the user that in one line (quote
   `renewal_error`), then sign in again.
 
-## Step 2: Log in through the browser
+## Step 2: Choose region (first login only) and log in through the browser
+
+If the user did not specify a region and has never logged in before, ask once which region their
+ActionBoard account is in: `bd` (Bangladesh & Asia-Pacific, `actionboard.com.bd`) or `us` (United
+States & Europe, `actionboard.ai`). Once logged in, the region is remembered globally so they will
+not be asked again.
 
 First tell the user: "A browser tab will open. Sign in to ActionBoard there (email and password,
-Google, or LinkedIn)." Then call `ab_login`. It waits up to five minutes and returns once they have
-signed in. Pass `provider: "Google"` or `"LinkedIn"` when the user says which one they use.
+Google, or LinkedIn)." Then call `ab_login` with `region: "bd"` or `"us"` (and `provider: "Google"`
+or `"LinkedIn"` when the user says which one they use). It waits up to five minutes and returns
+once they have signed in.
 
 **Never ask for the password in this conversation.** `ab_login` takes none: the password stays in
 the browser. If login fails or times out, show the error and offer to try again; do not guess.
@@ -57,7 +68,7 @@ Ask the user how missions should reach this board:
 - `off`: never sync; the user submits by hand.
 
 Call `ab_select_board` with `pod_id`, `board_id`, and `sync`. It writes the selection to
-`.actionboard/config.json`. Confirm which account, Pod, Board and sync mode are now active.
+`.actionboard/config.json`. Confirm which account, region, Pod, Board and sync mode are now active.
 
 ## Security rules
 
