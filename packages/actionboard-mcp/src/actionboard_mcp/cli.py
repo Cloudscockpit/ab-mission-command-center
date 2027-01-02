@@ -12,6 +12,8 @@ def build_parser():
     sub.add_parser("status", help="login state and selected Pod/Board")
     s = sub.add_parser("login", help="sign in through the browser")
     s.add_argument("--provider", choices=core.PROVIDERS)
+    s.add_argument("--region", choices=("bd", "us", "asia", "usa"),
+                   help="ActionBoard region: bd (asia/ap-southeast-1) or us (usa/us-east-1)")
     s.add_argument("--timeout", type=int, default=300)
     sub.add_parser("logout", help="remove stored tokens")
     sub.add_parser("pods", help="list your Pods")
@@ -21,6 +23,7 @@ def build_parser():
     s.add_argument("--pod", required=True)
     s.add_argument("--board", required=True)
     s.add_argument("--sync", choices=("ask", "auto", "off"))
+    s.add_argument("--region", choices=("bd", "us", "asia", "usa"))
     s = sub.add_parser("assigned", help="missions and invitations assigned to you")
     s.add_argument("--pod")
     s.add_argument("--board")
@@ -83,11 +86,11 @@ def _filter_kw(a):
 def dispatch(a):
     return {
         "status": lambda: core.auth_status(),
-        "login": lambda: core.login(provider=a.provider, timeout=a.timeout),
+        "login": lambda: core.login(provider=a.provider, timeout=a.timeout, region=a.region),
         "logout": lambda: core.logout(),
         "pods": lambda: core.list_pods(),
         "boards": lambda: core.list_boards(a.pod),
-        "select": lambda: core.select_board(a.pod, a.board, sync=a.sync),
+        "select": lambda: core.select_board(a.pod, a.board, sync=a.sync, region=a.region),
         "assigned": lambda: core.list_assigned(a.pod, a.board, a.invitation_status, **_filter_kw(a)),
         "fetch": lambda: core.fetch_mission(a.mission_id, a.invitation_id, a.pod, a.board, a.plan_id, a.out_dir,
                                             a.accept, a.start, **_filter_kw(a)),

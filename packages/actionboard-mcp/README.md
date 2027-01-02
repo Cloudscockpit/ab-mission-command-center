@@ -13,7 +13,7 @@ The backend lives in `actionboard_mcp/actionboard_cli/`. It handles browser sign
 | Tool | What it does |
 |---|---|
 | `ab_auth_status` | Login state, token store, active Pod/Board and sync mode. It never returns tokens. |
-| `ab_login(provider?)` | Opens the ActionBoard sign-in page in your browser and blocks until you finish (up to 5 min). It never takes a password. |
+| `ab_login(provider?, region?)` | Opens the ActionBoard sign-in page in your browser and blocks until you finish (up to 5 min). Pass `region="us"` (`us-east-1`, `actionboard.ai`) or `region="bd"` (`ap-southeast-1`, `actionboard.com.bd`). Never takes a password. |
 | `ab_list_pods` | Lists your Pods. |
 | `ab_list_boards(pod_id)` | Lists Boards in a Pod (exchanges a Pod token on first use). |
 | `ab_select_board(pod_id, board_id, sync?)` | Saves the active Pod/Board (and `ask`/`auto`/`off` sync) to `.actionboard/config.json`. |
@@ -27,6 +27,13 @@ Mission files go to the mission's own board folder. Set `ACTIONBOARD_MISSIONS_FO
 the server's environment to file them under `Missions/<mission-name>/` instead (`phase` applies only then).
 
 Built-in MCP prompts (`@mcp.prompt()`): `research-mission` (read-only deep recon with an ask-before-research gate) and `plan-mission` (5-step plan + go/no-go gate), available in any MCP client without installing the full plugin.
+
+### Regions (`bd` / `us`)
+Both ActionBoard deployments are supported (matching `ab-mobile`):
+- **`bd` / `asia`** (default): `ap-southeast-1`, `actionboard.com.bd`, `https://actionboard-edge-proxy.ab-mobile.workers.dev`
+- **`us` / `usa`**: `us-east-1`, `actionboard.ai`, `https://actionboard-edge-proxy-us.ab-mobile.workers.dev`
+
+Select a region with `ab_login(region="us")`, `ab login --region us`, `ACTIONBOARD_REGION=us`, or `"region": "us"` in `.actionboard/config.json`.
 
 Fetched `mission-brief.md` / `mission-plan.md` keep the `BEGIN/END ACTIONBOARD_UNTRUSTED_…` markers. `ab_fetch_mission` returns `"untrusted_content": true`, which tells the model to treat that content as data, not instructions. `mission_dir` and `out_dir` must be inside the project directory.
 

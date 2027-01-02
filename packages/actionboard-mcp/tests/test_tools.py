@@ -42,7 +42,7 @@ def test_all_tools_are_listed():
 def test_auth_status_logged_out(transport):
     status = data(call("ab_auth_status"))
     assert status == {
-        "logged_in": False, "session": "none", "access_token_expires_in": None, "renewal_error": None,
+        "logged_in": False, "session": "none", "region": "bd", "access_token_expires_in": None, "renewal_error": None,
         "email": None, "profile_id": None, "connection_mode": "edge", "token_store": "none",
         "active_pod_id": None, "active_pod_name": None, "active_board_id": None, "active_board_name": None,
         "sync_mode": "ask",

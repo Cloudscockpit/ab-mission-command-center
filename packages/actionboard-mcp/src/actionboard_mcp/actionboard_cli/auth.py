@@ -34,18 +34,15 @@ def token_is_valid(token, skew_seconds=60):
 
 
 def resolve_settings(cred_path=None, config_path=".actionboard/config.json", args=None):
-    from .common import DEFAULT_COGNITO_CLIENT_ID
-    from .common import DEFAULT_COGNITO_DOMAIN
-    from .common import DEFAULT_EDGE_PROXY_URL
-    from .common import DEFAULT_CLI_LOGIN_URL
-    from .common import DEFAULT_OAUTH_CALLBACK_URL
+    from .common import DEFAULT_REGION
     from .common import DEFAULT_S3_BUCKET
     from .common import DEFAULT_S3_PREFIX
-    from .common import DEFAULT_S3_REGION
+    from .common import REGIONS
     from .common import _EDGE_CONTEXT
     from .common import default_credentials_path
     from .common import load_credentials
     from .common import load_json_file
+    from .common import normalize_region
     cred_file = cred_path or default_credentials_path()
     creds = {}
     if not cred_path:
@@ -58,6 +55,15 @@ def resolve_settings(cred_path=None, config_path=".actionboard/config.json", arg
     else:
         creds = load_credentials(cred_file)
     cfg = load_json_file(config_path)
+
+    raw_region = (
+        getattr(args, "region", None)
+        or os.environ.get("ACTIONBOARD_REGION")
+        or cfg.get("region")
+        or creds.get("region")
+    )
+    region = normalize_region(raw_region, default=DEFAULT_REGION)
+    region_cfg = REGIONS[region]
 
     endpoint = (
         getattr(args, "endpoint", None)
@@ -74,8 +80,8 @@ def resolve_settings(cred_path=None, config_path=".actionboard/config.json", arg
     explicit_edge = os.environ.get("ACTIONBOARD_EDGE_PROXY_URL") or creds.get("edge_proxy_url")
     edge_proxy = ""
     if getattr(args, "api_key", None) is None and (explicit_edge or not api_key):
-        # No API key needed: route through the edge proxy. A configured API key keeps the old direct mode.
-        edge_proxy = (explicit_edge or DEFAULT_EDGE_PROXY_URL).strip().rstrip("/")
+        # No API key needed: route through the region's edge proxy. A configured API key keeps direct mode.
+        edge_proxy = (explicit_edge or region_cfg["edge_proxy_url"]).strip().rstrip("/")
         endpoint = edge_proxy + "/graphql"
         api_key = None
 
@@ -85,7 +91,7 @@ def resolve_settings(cred_path=None, config_path=".actionboard/config.json", arg
         or cfg.get("pod_region")
         or cfg.get("s3_region")
         or creds.get("s3_region")
-        or DEFAULT_S3_REGION
+        or region_cfg["aws_region"]
     )
     s3_bucket = (
         getattr(args, "s3_bucket", None)
@@ -108,6 +114,7 @@ def resolve_settings(cred_path=None, config_path=".actionboard/config.json", arg
         "creds": creds,
         "config_file": config_path,
         "cfg": cfg,
+        "region": region,
         "endpoint": endpoint,
         "api_key": api_key,
         "edge_proxy": edge_proxy,
@@ -117,22 +124,22 @@ def resolve_settings(cred_path=None, config_path=".actionboard/config.json", arg
         "cognito_domain": (
             os.environ.get("COGNITO_DOMAIN")
             or creds.get("cognito_domain")
-            or DEFAULT_COGNITO_DOMAIN
+            or region_cfg["cognito_domain"]
         ),
         "cognito_client_id": (
             os.environ.get("COGNITO_CLIENT_ID")
             or creds.get("cognito_client_id")
-            or DEFAULT_COGNITO_CLIENT_ID
+            or region_cfg["cognito_client_id"]
         ),
         "oauth_callback_url": (
             os.environ.get("COGNITO_REDIRECT_URI")
             or creds.get("cognito_redirect_uri")
-            or DEFAULT_OAUTH_CALLBACK_URL
+            or region_cfg["oauth_callback_url"]
         ),
         "cli_login_url": (
             os.environ.get("ACTIONBOARD_LOGIN_URL")
             or creds.get("cli_login_url")
-            or DEFAULT_CLI_LOGIN_URL
+            or region_cfg["cli_login_url"]
         ).strip().rstrip("/"),
     }
     _EDGE_CONTEXT["settings"] = settings

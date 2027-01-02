@@ -440,6 +440,12 @@ def cmd_configure(args):
                 elif k == "AWS_SESSION_TOKEN":
                     creds["aws_session_token"] = v
 
+    if getattr(args, "region", None):
+        from .common import normalize_region
+        try:
+            creds["region"] = normalize_region(args.region)
+        except ValueError as exc:
+            fail(str(exc))
     if args.login_url is not None:
         if args.login_url.strip():
             creds["cli_login_url"] = args.login_url.strip().rstrip("/")
@@ -700,6 +706,7 @@ def cmd_status(args, opener=None):
     status_obj = {
         "credentials_file": settings["cred_file"],
         "config_file": settings["config_file"],
+        "region": settings["region"],
         "appsync_configured": bool(settings["endpoint"] and (settings["api_key"] or settings["edge_proxy"])),
         "connection": "edge" if settings["edge_proxy"] else "direct",
         "edge_proxy_url": settings["edge_proxy"],
@@ -2044,6 +2051,7 @@ def _add_common_flags(parser, is_subparser=False):
     cfg_default = argparse.SUPPRESS if is_subparser else ".actionboard/config.json"
     parser.add_argument("--credentials-file", default=sup, help="path to credentials.json (default: ~/.actionboard/credentials.json)")
     parser.add_argument("--config", default=cfg_default, help="project config path (default: .actionboard/config.json)")
+    parser.add_argument("--region", default=sup, help="ActionBoard region: bd (asia/ap-southeast-1) or us (usa/us-east-1)")
     parser.add_argument("--endpoint", default=sup, help="override AppSync GraphQL endpoint URL")
     parser.add_argument("--api-key", default=sup, help="override AppSync API key")
     parser.add_argument("--s3-region", default=sup, help="override S3 region (default: ap-southeast-1)")
