@@ -5,13 +5,18 @@ server, so `install()` swaps them on `actionboard_cli.common`. Every CLI module 
 there at call time, so the swap reaches all callers without editing the vendored code.
 """
 import json
+import os
 import re
 import sys
 import threading
+import time
 
 from ..actionboard_cli import common
 
 CONFIG_PATH = ".actionboard/config.json"
+NOTIFICATIONS_ENV = "ACTIONBOARD_NOTIFICATIONS"
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+_CTRL_RE = re.compile(r"[\x00-\x1f\x7f]+")
 
 _SECRET_KEY = re.compile(r"(^|_)(access|id|refresh|pod|session)_?tokens?$|^tokens?$|secret|password|api_?key|"
                          r"authorization|cookie|verifier", re.I)
@@ -81,6 +86,55 @@ def redact(value, secrets=None):
             value = value.replace(secret, REDACTED)
         return _JWT.sub(REDACTED, value)
     return value
+
+
+def notifications_enabled(cfg=None):
+    """True unless disabled by ACTIONBOARD_NOTIFICATIONS=0|false|no|off or config.json notifications=false."""
+    raw = os.environ.get(NOTIFICATIONS_ENV, "").strip().lower()
+    if raw:
+        return raw not in ("0", "false", "no", "off")
+    if cfg is None:
+        try:
+            with open(CONFIG_PATH, "r", encoding="utf-8") as fh:
+                cfg = json.load(fh)
+        except (OSError, ValueError):
+            cfg = {}
+    if isinstance(cfg, dict) and "notifications" in cfg:
+        return bool(cfg["notifications"])
+    return True
+
+
+def sanitize_progress_message(message, max_len=120, secrets=None):
+    """Redact secrets, strip ANSI/control characters, collapse whitespace, and cap length."""
+    text = redact(str(message or ""), secrets=secrets)
+    text = _ANSI_RE.sub("", text)
+    text = _CTRL_RE.sub(" ", text)
+    text = " ".join(text.split())
+    if len(text) > max_len:
+        text = text[: max_len - 3].rstrip() + "..."
+    return text
+
+
+def make_progress_emitter(sink, enabled=True, min_interval=0.0, clock=time.monotonic):
+    """Wrap a progress callback(current, total, message) with toggle, redaction, throttling, and fault isolation."""
+    if not enabled or sink is None:
+        return lambda current, total=None, message="": None
+
+    last_sent = [None]
+
+    def emit(current, total=None, message=""):
+        is_terminal = (current == 0) or (total is not None and current >= total)
+        now = clock()
+        if min_interval > 0 and not is_terminal and last_sent[0] is not None and (now - last_sent[0]) < min_interval:
+            return
+        last_sent[0] = now
+        clean = sanitize_progress_message(message)
+        try:
+            sink(float(current), float(total) if total is not None else None, clean)
+        except Exception:
+            pass  # Ephemeral progress notifications must never fail a mission operation.
+
+    return emit
 
 
 def run(fn, *args, **kwargs):

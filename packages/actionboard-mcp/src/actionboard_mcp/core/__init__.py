@@ -11,12 +11,16 @@ import re
 
 from ..actionboard_cli import auth, commands, common, documents, pod_services
 from ..actionboard_cli.operations import MISSION_FILTER_STATUSES, MISSION_STATUSES, SYNC_MODES
-from .bridge import CONFIG_PATH, ActionBoardError, AuthRequiredError, redact, run
+from .bridge import (
+    CONFIG_PATH, ActionBoardError, AuthRequiredError, make_progress_emitter,
+    notifications_enabled, redact, run, sanitize_progress_message,
+)
 
 __all__ = [
     "ActionBoardError", "AuthRequiredError", "auth_status", "login", "logout", "list_pods", "list_boards",
     "select_board", "list_assigned", "fetch_mission", "submit_mission", "post_progress",
     "create_mission_actionlist", "update_action_item", "get_action_items",
+    "notifications_enabled", "make_progress_emitter", "sanitize_progress_message",
 ]
 
 PROVIDERS = ("Google", "LinkedIn")
@@ -256,10 +260,12 @@ def _resolve_region(region):
         raise ActionBoardError(str(exc)) from None
 
 
-def login(provider=None, timeout=300, region=None):
+def login(provider=None, timeout=300, region=None, on_progress=None):
     """Browser sign-in; blocks until the user finishes in the browser or `timeout` seconds pass."""
     _choice(provider, PROVIDERS, "provider")
     norm_region = _resolve_region(region)
+    progress = on_progress or (lambda cur, tot=None, msg="": None)
+    progress(0, 1, "Waiting for browser sign-in...")
 
     def do_login():
         settings = _settings()
@@ -286,7 +292,9 @@ def login(provider=None, timeout=300, region=None):
             common.save_credentials(latest["cred_file"], latest["creds"])
 
     run(do_login)
-    return auth_status()
+    status = auth_status()
+    progress(1, 1, "Signed in to ActionBoard")
+    return status
 
 
 def logout():
@@ -304,7 +312,7 @@ def list_boards(pod_id=None):
     return redact({"boards": [_pick(b, "boardId", "name", "boardType", "boardStatus") for b in boards or []]})
 
 
-def select_board(pod_id, board_id, sync=None, region=None):
+def select_board(pod_id, board_id, sync=None, region=None, notifications=None):
     _choice(sync, SYNC_MODES, "sync")
     norm_region = _resolve_region(region)
     _project_root()
@@ -316,8 +324,14 @@ def select_board(pod_id, board_id, sync=None, region=None):
             common.save_config_json(settings["config_file"], settings["cfg"])
             settings = _settings()
         pod, board, _ = commands.select_pod_and_board(settings, pod_arg=pod_id, board_arg=board_id, interactive=False)
+        changed = False
         if sync:
             settings["cfg"]["mission_sync"] = sync
+            changed = True
+        if notifications is not None:
+            settings["cfg"]["notifications"] = bool(notifications)
+            changed = True
+        if changed:
             common.save_config_json(settings["config_file"], settings["cfg"])
         return pod, board, settings["cfg"], settings["region"]
 
@@ -359,13 +373,13 @@ def list_assigned(pod_id=None, board_id=None, invitation_status=None, statuses=N
 
 def fetch_mission(mission_id=None, invitation_id=None, pod_id=None, board_id=None, plan_id=None,
                   out_dir=None, accept=False, start=False, statuses=None, search=None, start_from=None,
-                  start_to=None, sort_field=None, sort_order=None):
+                  start_to=None, sort_field=None, sort_order=None, on_progress=None):
     out_dir = _project_path(out_dir, "out_dir")
     filters = _mission_filters(statuses, search, start_from, start_to, sort_field, sort_order)
     s, _, warnings = run(commands.cmd_fetch, _args(
         pod=pod_id, board=board_id, mission_id=mission_id, invitation_id=invitation_id, plan_id=plan_id,
         out_dir=out_dir, accept=accept, start=start, **filters,
-    ))
+    ), on_progress=on_progress)
     result = _compact({k: s.get(k) or None for k in ("mission_dir", "mission_id", "title", "status", "board_id",
                                                      "pod_id", "plan_id", "invitation_id")})
     files_written = s["files_written"]
@@ -384,7 +398,7 @@ def fetch_mission(mission_id=None, invitation_id=None, pod_id=None, board_id=Non
 
 def submit_mission(mission_dir=None, pod_id=None, board_id=None, mission_id=None, invitation_id=None,
                    status=None, dry_run=False, keep_old=False, skip_s3=False, phase=None,
-                   allow_pending_actions=False):
+                   allow_pending_actions=False, on_progress=None):
     """Upload a mission folder. Blocks before any upload or board change when you have no ActionAssist Profile.
 
     With mission-report.md and no explicit status the mission goes to REVIEWING, unless the linked
@@ -397,9 +411,12 @@ def submit_mission(mission_dir=None, pod_id=None, board_id=None, mission_id=None
         status=status, dry_run=dry_run, keep_old=keep_old, skip_s3=skip_s3, plan_id=None, assigned_agent=None,
         title=None, description=None, create_mission=False, update_mission=False, skip_plan=False,
         skip_reports=False, phase=phase or None, allow_pending_actions=allow_pending_actions,
-    ))
+    ), on_progress=on_progress)
     if dry_run:
         return redact({"dry_run": True, "mission_dir": s["mission_dir"], "title": s["title"], "files": s["files"]})
+    if on_progress:
+        final_msg = ("Mission submitted (%s)" % s["status"]) if s.get("status") else "Mission submitted"
+        on_progress(1, 1, final_msg)
     result = _compact({
         "mission_id": s["mission_id"],
         "board_id": s["board_id"],
@@ -455,7 +472,8 @@ def _item(a):
                      "assigned_profile_ids": a.get("assignedProfileIds") or []})
 
 
-def create_mission_actionlist(board_id, title, items, mission_id=None, item_type="SWE", tags=None):
+def create_mission_actionlist(board_id, title, items, mission_id=None, item_type="SWE", tags=None,
+                              on_progress=None):
     """1 ActionList plus one ActionItem per entry in `items`, each assigned to your ActionAssist profile.
 
     Keeps the ActionList title clean (no `SWE/` prefix) and stores category + multi-profession tags
@@ -471,11 +489,14 @@ def create_mission_actionlist(board_id, title, items, mission_id=None, item_type
     _project_root()
     resolved_tags = _derive_actionlist_tags(clean_title, items, item_type=item_type, tags=tags,
                                             prefix_tag=prefix_tag)
+    progress = on_progress or (lambda cur, tot=None, msg="": None)
+    total = len(items) + 1
 
     def create():
         settings, pod_token, board = _pod_context(board_id)
         profile_id = commands.require_my_profile_id(settings)
         cfg = settings["cfg"]
+        progress(0, total, "Creating ActionList: %s" % clean_title)
         al_fields = {"action": clean_title, "actionListStatus": "Active"}
         if resolved_tags:
             al_fields["Tags"] = resolved_tags
@@ -486,7 +507,7 @@ def create_mission_actionlist(board_id, title, items, mission_id=None, item_type
         common.save_config_json(settings["config_file"], cfg)
         start = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
         created = []
-        for text in items:
+        for idx, text in enumerate(items, 1):
             action = _services(lambda: pod_services.create_action(settings, pod_token, board, actionlist["id"], {
                 "ActionItem": text, "ActionStatus": "Todo", "Type": item_type, "tags": list(resolved_tags),
                 "startDate": start}))
@@ -495,6 +516,8 @@ def create_mission_actionlist(board_id, title, items, mission_id=None, item_type
             created.append(action)
             cfg["action_item_ids"].append(action["id"])
             common.save_config_json(settings["config_file"], cfg)
+            progress(idx, total, "Created ActionItem %d/%d: %s" % (idx, len(items), text))
+        progress(total, total, "ActionList started: %d/%d items ready" % (len(created), len(items)))
         return actionlist, created, board, profile_id
 
     _, (actionlist, created, board, profile_id), _ = run(create)
@@ -505,12 +528,13 @@ def create_mission_actionlist(board_id, title, items, mission_id=None, item_type
 
 
 def update_action_item(action_item_id=None, actionlist_id=None, title=None, status=None, item_type=None,
-                       board_id=None, tags=None, updates=None):
+                       board_id=None, tags=None, updates=None, on_progress=None):
     """Update one ActionItem or a batch of ActionItems (`updates=[{...}]`).
 
     Fields omitted (title, status, item_type, tags) inherit from the existing item on the board,
     and actionlist_id defaults to the linked ActionList in .actionboard/config.json.
     """
+    progress = on_progress or (lambda cur, tot=None, msg="": None)
     if updates is not None:
         if not isinstance(updates, list) or not updates:
             raise ActionBoardError("updates must be a non-empty list of item update objects")
@@ -556,7 +580,22 @@ def update_action_item(action_item_id=None, actionlist_id=None, title=None, stat
 
     def update():
         settings, pod_token, board = _pod_context(board_id)
-        return [_apply_one(settings, pod_token, board, *spec) for spec in specs]
+        results = [_apply_one(settings, pod_token, board, *spec) for spec in specs]
+        if len(results) > 1:
+            done_n = sum(1 for a in results if (a or {}).get("ActionStatus") == "Done")
+            if done_n == len(results):
+                progress(1, 1, "Completed %d/%d ActionList items" % (done_n, len(results)))
+            else:
+                progress(1, 1, "Updated %d ActionList items" % len(results))
+        elif results:
+            a = results[0] or {}
+            lbl = a.get("ActionItem") or specs[0][2] or specs[0][0]
+            st_val = a.get("ActionStatus") or specs[0][3]
+            if st_val == "Done":
+                progress(1, 1, "ActionItem completed: %s" % lbl)
+            else:
+                progress(1, 1, "ActionItem updated: %s (%s)" % (lbl, st_val))
+        return results
 
     _, actions, _ = run(update)
     if updates is not None:
